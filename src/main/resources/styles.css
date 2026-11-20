@@ -103,8 +103,13 @@
 }
 
 .filter-box {
-  -fx-pref-width: 145px;
-  -fx-font-size: 12px;
+  -fx-pref-width: 135px;
+  -fx-font-size: 11px;
+}
+
+.filter-box-small {
+  -fx-pref-width: 105px;
+  -fx-font-size: 11px;
 }
 
 .stat-icon {

@@ -39,6 +39,7 @@ public class ResultsTableView extends VBox {
 
     private final ObservableList<ResultRow> rows =
             FXCollections.observableArrayList(row -> new Observable[]{
+                    row.typeProperty(),
                     row.riskProperty(),
                     row.statusProperty()
             });
@@ -49,7 +50,9 @@ public class ResultsTableView extends VBox {
     private final Map<Integer, ResultRow> rowsById =
             new HashMap<>();
 
-    private final ComboBox<String> filterBox = new ComboBox<>();
+    private final ComboBox<String> typeFilterBox = new ComboBox<>();
+
+    private final ComboBox<String> riskFilterBox = new ComboBox<>();
 
     private final Label placeholderLabel =
             new Label("No scan results yet. Start a new scan.");
@@ -79,22 +82,39 @@ public class ResultsTableView extends VBox {
         HBox filterContainer = new HBox(8);
         filterContainer.setAlignment(Pos.CENTER_LEFT);
 
-        Label filterLabel = new Label("Filter:");
-        filterLabel.getStyleClass().add("field-label");
+        Label typeLabel = new Label("Type:");
+        typeLabel.getStyleClass().add("field-label");
 
-        filterBox.getStyleClass().add("filter-box");
-        filterBox.getItems().addAll(
-                "All items",
+        typeFilterBox.getStyleClass().add("filter-box-small");
+        typeFilterBox.getItems().addAll(
+                "All types",
+                "URLs",
+                "Messages"
+        );
+        typeFilterBox.setValue("All types");
+        typeFilterBox.valueProperty().addListener((obs, oldVal, newVal) -> applyFilter());
+
+        Label riskLabel = new Label("Risk:");
+        riskLabel.getStyleClass().add("field-label");
+
+        riskFilterBox.getStyleClass().add("filter-box");
+        riskFilterBox.getItems().addAll(
+                "All risks",
                 "Low risk",
                 "Need attention",
                 "High risk",
                 "Medium risk",
                 "Not verified"
         );
-        filterBox.setValue("All items");
-        filterBox.valueProperty().addListener((obs, oldVal, newVal) -> applyFilter(newVal));
+        riskFilterBox.setValue("All risks");
+        riskFilterBox.valueProperty().addListener((obs, oldVal, newVal) -> applyFilter());
 
-        filterContainer.getChildren().addAll(filterLabel, filterBox);
+        filterContainer.getChildren().addAll(
+                typeLabel,
+                typeFilterBox,
+                riskLabel,
+                riskFilterBox
+        );
         header.getChildren().addAll(title, spacer, filterContainer);
 
         table.setItems(filteredRows);
@@ -346,38 +366,68 @@ table.getColumns().add(detailsColumn);
 
     public void setFilter(String filter) {
 
-        if (filterBox != null && filter != null) {
-            filterBox.setValue(filter);
+        if (filter == null) return;
+
+        if ("URLs".equalsIgnoreCase(filter) || "URL".equalsIgnoreCase(filter)) {
+            if (typeFilterBox != null) typeFilterBox.setValue("URLs");
+        } else if ("Messages".equalsIgnoreCase(filter) || "Message".equalsIgnoreCase(filter)) {
+            if (typeFilterBox != null) typeFilterBox.setValue("Messages");
+        } else if ("All types".equalsIgnoreCase(filter)) {
+            if (typeFilterBox != null) typeFilterBox.setValue("All types");
+        } else if ("All items".equalsIgnoreCase(filter) || "All".equalsIgnoreCase(filter) || "All risks".equalsIgnoreCase(filter)) {
+            if (typeFilterBox != null) typeFilterBox.setValue("All types");
+            if (riskFilterBox != null) riskFilterBox.setValue("All risks");
+        } else {
+            if (riskFilterBox != null) riskFilterBox.setValue(filter);
         }
     }
 
     public String getFilter() {
 
-        return filterBox != null ? filterBox.getValue() : "All items";
+        String type = typeFilterBox != null ? typeFilterBox.getValue() : "All types";
+        String risk = riskFilterBox != null ? riskFilterBox.getValue() : "All risks";
+        return type + " / " + risk;
     }
 
-    public void applyFilter(String filter) {
+    public void applyFilter() {
 
-        if (filter == null || "All items".equalsIgnoreCase(filter) || "All".equalsIgnoreCase(filter)) {
-            filteredRows.setPredicate(row -> true);
-        } else if ("Low risk".equalsIgnoreCase(filter) || "LOW".equalsIgnoreCase(filter)) {
-            filteredRows.setPredicate(row -> "LOW".equalsIgnoreCase(row.riskProperty().get()));
-        } else if ("Need attention".equalsIgnoreCase(filter)) {
-            filteredRows.setPredicate(row -> {
+        String typeFilter = typeFilterBox != null ? typeFilterBox.getValue() : "All types";
+        String riskFilter = riskFilterBox != null ? riskFilterBox.getValue() : "All risks";
+
+        filteredRows.setPredicate(row -> {
+            boolean typeMatches = true;
+            if ("URLs".equalsIgnoreCase(typeFilter) || "URL".equalsIgnoreCase(typeFilter)) {
+                typeMatches = "URL".equalsIgnoreCase(row.typeProperty().get());
+            } else if ("Messages".equalsIgnoreCase(typeFilter) || "Message".equalsIgnoreCase(typeFilter)) {
+                typeMatches = "MESSAGE".equalsIgnoreCase(row.typeProperty().get());
+            }
+
+            if (!typeMatches) {
+                return false;
+            }
+
+            if (riskFilter == null
+                    || "All risks".equalsIgnoreCase(riskFilter)
+                    || "All items".equalsIgnoreCase(riskFilter)
+                    || "All".equalsIgnoreCase(riskFilter)) {
+                return true;
+            } else if ("Low risk".equalsIgnoreCase(riskFilter) || "LOW".equalsIgnoreCase(riskFilter)) {
+                return "LOW".equalsIgnoreCase(row.riskProperty().get());
+            } else if ("Need attention".equalsIgnoreCase(riskFilter)) {
                 String r = row.riskProperty().get();
                 return "MEDIUM".equalsIgnoreCase(r)
                         || "HIGH".equalsIgnoreCase(r)
                         || "NOT_VERIFIED".equalsIgnoreCase(r);
-            });
-        } else if ("High risk".equalsIgnoreCase(filter) || "HIGH".equalsIgnoreCase(filter)) {
-            filteredRows.setPredicate(row -> "HIGH".equalsIgnoreCase(row.riskProperty().get()));
-        } else if ("Medium risk".equalsIgnoreCase(filter) || "MEDIUM".equalsIgnoreCase(filter)) {
-            filteredRows.setPredicate(row -> "MEDIUM".equalsIgnoreCase(row.riskProperty().get()));
-        } else if ("Not verified".equalsIgnoreCase(filter) || "NOT_VERIFIED".equalsIgnoreCase(filter)) {
-            filteredRows.setPredicate(row -> "NOT_VERIFIED".equalsIgnoreCase(row.riskProperty().get()));
-        } else {
-            filteredRows.setPredicate(row -> true);
-        }
+            } else if ("High risk".equalsIgnoreCase(riskFilter) || "HIGH".equalsIgnoreCase(riskFilter)) {
+                return "HIGH".equalsIgnoreCase(row.riskProperty().get());
+            } else if ("Medium risk".equalsIgnoreCase(riskFilter) || "MEDIUM".equalsIgnoreCase(riskFilter)) {
+                return "MEDIUM".equalsIgnoreCase(row.riskProperty().get());
+            } else if ("Not verified".equalsIgnoreCase(riskFilter) || "NOT_VERIFIED".equalsIgnoreCase(riskFilter)) {
+                return "NOT_VERIFIED".equalsIgnoreCase(row.riskProperty().get());
+            }
+
+            return true;
+        });
 
         if (rows.isEmpty()) {
             placeholderLabel.setText("No scan results yet. Start a new scan.");

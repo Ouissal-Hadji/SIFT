@@ -18,7 +18,8 @@ import java.util.logging.Logger;
 
 /**
  * The ONLY class the UI talks to (Sprint 1, sequential).
- * The items are analyzed one by one on ONE background thread, only so that the window never freezes.
+ * The items are analyzed one by one on ONE background thread, only so that the
+ * window never freezes.
  * Every callback to the UI is delivered on the JavaFX thread.
  */
 public class AnalysisController {
@@ -41,13 +42,14 @@ public class AnalysisController {
 
     /** Full constructor (tests without JavaFX, or another analyzer). */
     public AnalysisController(ProgressListener listener, Executor uiExecutor,
-                              ThreatAnalyzer analyzer, CsvParserService csvParser) {
+            ThreatAnalyzer analyzer, CsvParserService csvParser) {
         this.ui = new UiListener(listener, uiExecutor);
         this.csvParser = csvParser;
         this.service = new AnalysisService(analyzer);
     }
 
-    // ---------------------------------------------------------------- API for the UI
+    // ---------------------------------------------------------------- API for the
+    // UI
 
     public void analyzeSingle(String text, InputType type) {
         runInBackground(() -> {
@@ -63,7 +65,10 @@ public class AnalysisController {
 
     public void analyzeCsv(File file) {
         runInBackground(() -> {
-            if (file == null) { ui.onError("No file selected"); return; }
+            if (file == null) {
+                ui.onError("No file selected");
+                return;
+            }
             ParseResult parsed;
             try {
                 parsed = csvParser.parse(file);
@@ -106,15 +111,39 @@ public class AnalysisController {
 
             if (!validItems.isEmpty()) {
                 service.analyzeAll(validItems, new ProgressListener() {
-                    @Override public void onBatchStarted(List<ThreatItem> items) {}
-                    @Override public void onItemStarted(ThreatItem item) { ui.onItemStarted(item); }
-                    @Override public void onItemCompleted(ScanResult result) { ui.onItemCompleted(result); }
-                    @Override public void onProgress(int done, int total) {
+                    @Override
+                    public void onBatchStarted(List<ThreatItem> items) {
+                    }
+
+                    @Override
+                    public void onItemStarted(ThreatItem item) {
+                        ui.onItemStarted(item);
+                    }
+
+                    @Override
+                    public void onItemCompleted(ScanResult result) {
+                        ui.onItemCompleted(result);
+                    }
+
+                    @Override
+                    public void onProgress(int done, int total) {
                         ui.onProgress(done + displayInvalidResults.size(), allItems.size());
                     }
-                    @Override public void onBatchFinished() { ui.onBatchFinished(); }
-                    @Override public void onWarning(String message) { ui.onWarning(message); }
-                    @Override public void onError(String message) { ui.onError(message); }
+
+                    @Override
+                    public void onBatchFinished() {
+                        ui.onBatchFinished();
+                    }
+
+                    @Override
+                    public void onWarning(String message) {
+                        ui.onWarning(message);
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        ui.onError(message);
+                    }
                 });
             } else {
                 ui.onProgress(allItems.size(), allItems.size());
@@ -123,7 +152,9 @@ public class AnalysisController {
         });
     }
 
-    public void cancel() { service.cancel(); }
+    public void cancel() {
+        service.cancel();
+    }
 
     public void shutdown() {
         service.cancel();
@@ -133,8 +164,8 @@ public class AnalysisController {
     // ---------------------------------------------------------------- internals
 
     private void start(List<ThreatItem> items) {
-        ui.onBatchStarted(items);              // the UI shows all rows as PENDING first
-        service.analyzeAll(items, ui);         // then analyzes them one by one
+        ui.onBatchStarted(items); // the UI shows all rows as PENDING first
+        service.analyzeAll(items, ui); // then analyzes them one by one
     }
 
     /** One analysis at a time. Nothing the user does may crash the app. */
@@ -155,18 +186,51 @@ public class AnalysisController {
         });
     }
 
-    /** Forwards every callback through the UI executor (FIFO: the order is kept). */
+    /**
+     * Forwards every callback through the UI executor (FIFO: the order is kept).
+     */
     private static final class UiListener implements ProgressListener {
         private final ProgressListener target;
         private final Executor ui;
-        UiListener(ProgressListener target, Executor ui) { this.target = target; this.ui = ui; }
 
-        @Override public void onBatchStarted(List<ThreatItem> items) { ui.execute(() -> target.onBatchStarted(items)); }
-        @Override public void onItemStarted(ThreatItem item)        { ui.execute(() -> target.onItemStarted(item)); }
-        @Override public void onItemCompleted(ScanResult result)    { ui.execute(() -> target.onItemCompleted(result)); }
-        @Override public void onProgress(int done, int total)       { ui.execute(() -> target.onProgress(done, total)); }
-        @Override public void onBatchFinished()                     { ui.execute(target::onBatchFinished); }
-        @Override public void onWarning(String message)             { ui.execute(() -> target.onWarning(message)); }
-        @Override public void onError(String message)               { ui.execute(() -> target.onError(message)); }
+        UiListener(ProgressListener target, Executor ui) {
+            this.target = target;
+            this.ui = ui;
+        }
+
+        @Override
+        public void onBatchStarted(List<ThreatItem> items) {
+            ui.execute(() -> target.onBatchStarted(items));
+        }
+
+        @Override
+        public void onItemStarted(ThreatItem item) {
+            ui.execute(() -> target.onItemStarted(item));
+        }
+
+        @Override
+        public void onItemCompleted(ScanResult result) {
+            ui.execute(() -> target.onItemCompleted(result));
+        }
+
+        @Override
+        public void onProgress(int done, int total) {
+            ui.execute(() -> target.onProgress(done, total));
+        }
+
+        @Override
+        public void onBatchFinished() {
+            ui.execute(target::onBatchFinished);
+        }
+
+        @Override
+        public void onWarning(String message) {
+            ui.execute(() -> target.onWarning(message));
+        }
+
+        @Override
+        public void onError(String message) {
+            ui.execute(() -> target.onError(message));
+        }
     }
 }

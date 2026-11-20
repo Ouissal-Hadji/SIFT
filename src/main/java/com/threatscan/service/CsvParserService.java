@@ -45,7 +45,8 @@ public class CsvParserService {
                 if (line.startsWith("\uFEFF")) {
                     line = line.substring(1);
                 }
-                if (line.isBlank()) continue;
+                if (line.isBlank())
+                    continue;
 
                 if (!headerSeen) {
                     long commas = line.chars().filter(ch -> ch == ',').count();
@@ -56,15 +57,18 @@ public class CsvParserService {
                     for (int i = 0; i < headerCells.size(); i++) {
                         String col = cleanHeader(headerCells.get(i));
                         if (col.equals("type") || col.equals("input_type") || col.equals("inputtype")) {
-                            if (typeCol == -1) typeCol = i;
+                            if (typeCol == -1)
+                                typeCol = i;
                         } else if (col.equals("content") || col.equals("text") || col.equals("url")
                                 || col.equals("message") || col.equals("data") || col.equals("input")) {
-                            if (contentCol == -1) contentCol = i;
+                            if (contentCol == -1)
+                                contentCol = i;
                         }
                     }
 
                     if (typeCol == -1 || contentCol == -1) {
-                        throw new CsvFormatException("Invalid CSV: header must contain \"type\" (or \"input_type\") and \"content\" columns.");
+                        throw new CsvFormatException(
+                                "Invalid CSV: header must contain \"type\" (or \"input_type\") and \"content\" columns.");
                     }
                     headerCellCount = headerCells.size();
                     headerSeen = true;
@@ -149,7 +153,8 @@ public class CsvParserService {
     }
 
     private static String unquote(String s) {
-        if (s == null) return "";
+        if (s == null)
+            return "";
         s = s.trim();
         if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
             return s.substring(1, s.length() - 1).replace("\"\"", "\"").trim();
@@ -158,7 +163,8 @@ public class CsvParserService {
     }
 
     private static String cleanHeader(String h) {
-        if (h == null) return "";
+        if (h == null)
+            return "";
         h = unquote(h).trim().toLowerCase();
         return h.replace("-", "_").replace(" ", "");
     }
