@@ -68,12 +68,18 @@ public final class UrlRules {
                 reasons.add("Contains @ symbol (+3)");
             }
 
-            // Rule 4: More than 3 subdomains
+            // Rule 4: Multiple subdomains (subdomain misdirection)
             String[] labels = host.split("\\.");
 
-            if (labels.length > 5) {
+            if (!isIpAddress(host) && labels.length >= 4) {
                 score += 2;
-                reasons.add("Contains more than 3 subdomains (+2)");
+                reasons.add("Contains multiple subdomains (+2)");
+            }
+
+            // Rule 4b: Hyphen in domain
+            if (host.contains("-")) {
+                score += 1;
+                reasons.add("Domain contains hyphen character (+1)");
             }
 
             // Rule 5: Suspicious words

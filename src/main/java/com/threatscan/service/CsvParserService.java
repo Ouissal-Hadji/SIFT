@@ -12,6 +12,7 @@ import com.threatscan.exception.CsvFormatException;
 import com.threatscan.exception.InvalidInputException;
 import com.threatscan.model.InputType;
 import com.threatscan.model.ParseResult;
+import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
 
 public class CsvParserService {
@@ -26,12 +27,14 @@ public class CsvParserService {
 
         List<ThreatItem> items = new ArrayList<>();
         List<String> errors = new ArrayList<>();
+        List<ScanResult> invalidResults = new ArrayList<>();
 
         try (BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
             String line;
             int lineNo = 0;
             boolean headerSeen = false;
-            int nextId = 1;
+            int nextValidId = 1;
+            int nextInvalidId = 10000;
             char delimiter = ',';
             int typeCol = -1;
             int contentCol = -1;
@@ -105,11 +108,14 @@ public class CsvParserService {
                 try {
                     InputValidator.validate(content, type);
                 } catch (InvalidInputException e) {
-                    errors.add("Line " + lineNo + ": " + e.getMessage());
+                    String msg = e.getMessage();
+                    errors.add("Line " + lineNo + ": " + msg);
+                    ThreatItem invalidItem = new ThreatItem(nextInvalidId++, type, content);
+                    invalidResults.add(ScanResult.notVerified(invalidItem, msg));
                     continue;
                 }
 
-                items.add(new ThreatItem(nextId++, type, content));
+                items.add(new ThreatItem(nextValidId++, type, content));
             }
 
             if (!headerSeen) {
@@ -119,7 +125,7 @@ public class CsvParserService {
             throw new CsvFormatException("Could not read file: " + e.getMessage(), e);
         }
 
-        return new ParseResult(items, errors);
+        return new ParseResult(items, errors, invalidResults);
     }
 
     private static List<String> parseLine(String line, char delimiter) {

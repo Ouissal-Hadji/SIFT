@@ -7,6 +7,7 @@ import com.threatscan.service.*;
 import javafx.application.Platform;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -71,8 +72,54 @@ public class AnalysisController {
                 return;
             }
             parsed.getErrors().forEach(ui::onWarning);
-            if (parsed.getItems().isEmpty()) { ui.onError("The file contains no valid rows"); return; }
-            start(parsed.getItems());
+
+            List<ThreatItem> validItems = parsed.getItems();
+            List<ScanResult> invalidResults = parsed.getInvalidResults();
+
+            if (validItems.isEmpty() && invalidResults.isEmpty()) {
+                ui.onError("The file contains no valid rows");
+                return;
+            }
+
+            if (invalidResults.isEmpty()) {
+                start(validItems);
+                return;
+            }
+
+            List<ThreatItem> allItems = new ArrayList<>(validItems.size() + invalidResults.size());
+            allItems.addAll(validItems);
+
+            int nextDisplayId = validItems.size() + 1;
+            List<ScanResult> displayInvalidResults = new ArrayList<>();
+            for (ScanResult r : invalidResults) {
+                ThreatItem original = r.getItem();
+                ThreatItem renumbered = new ThreatItem(nextDisplayId++, original.getType(), original.getContent());
+                displayInvalidResults.add(ScanResult.notVerified(renumbered, r.getMessage()));
+                allItems.add(renumbered);
+            }
+
+            ui.onBatchStarted(allItems);
+
+            for (ScanResult r : displayInvalidResults) {
+                ui.onItemCompleted(r);
+            }
+
+            if (!validItems.isEmpty()) {
+                service.analyzeAll(validItems, new ProgressListener() {
+                    @Override public void onBatchStarted(List<ThreatItem> items) {}
+                    @Override public void onItemStarted(ThreatItem item) { ui.onItemStarted(item); }
+                    @Override public void onItemCompleted(ScanResult result) { ui.onItemCompleted(result); }
+                    @Override public void onProgress(int done, int total) {
+                        ui.onProgress(done + displayInvalidResults.size(), allItems.size());
+                    }
+                    @Override public void onBatchFinished() { ui.onBatchFinished(); }
+                    @Override public void onWarning(String message) { ui.onWarning(message); }
+                    @Override public void onError(String message) { ui.onError(message); }
+                });
+            } else {
+                ui.onProgress(allItems.size(), allItems.size());
+                ui.onBatchFinished();
+            }
         });
     }
 
