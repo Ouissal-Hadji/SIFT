@@ -1,0 +1,5 @@
+type,content
+URL,http://192.168.1.5/paypal-login
+MESSAGE,"URGENT: your account is blocked, send your password now"
+URL,https://www.univ-constantine2.dz
+MESSAGE,"Hi, meeting tomorrow at 10, see you there"
