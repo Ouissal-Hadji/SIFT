@@ -1,6 +1,7 @@
 
 package com.threatscan.service;
 
+import com.threatscan.exception.AnalysisException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -8,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class MessageRulesTest {
 
     @Test
-    void urgentMessageShouldAddTwoPoints() {
+    void urgentMessageShouldAddTwoPoints() throws AnalysisException {
         RuleOutcome result =
                 MessageRules.evaluate("This is urgent");
 
@@ -16,7 +17,7 @@ class MessageRulesTest {
     }
 
     @Test
-    void passwordRequestShouldAddThreePoints() {
+    void passwordRequestShouldAddThreePoints() throws AnalysisException {
         RuleOutcome result =
                 MessageRules.evaluate("Please give your password");
 
@@ -24,7 +25,7 @@ class MessageRulesTest {
     }
 
     @Test
-    void prizeOfferShouldAddTwoPoints() {
+    void prizeOfferShouldAddTwoPoints() throws AnalysisException {
         RuleOutcome result =
                 MessageRules.evaluate("You won a prize");
 
@@ -32,7 +33,7 @@ class MessageRulesTest {
     }
 
     @Test
-    void messageWithLinkShouldAddOnePoint() {
+    void messageWithLinkShouldAddOnePoint() throws AnalysisException {
         RuleOutcome result =
                 MessageRules.evaluate("Visit https://example.com");
 
@@ -40,7 +41,7 @@ class MessageRulesTest {
     }
 
     @Test
-    void blockedAccountShouldAddTwoPoints() {
+    void blockedAccountShouldAddTwoPoints() throws AnalysisException {
         RuleOutcome result =
                 MessageRules.evaluate("Your account blocked");
 
@@ -48,7 +49,7 @@ class MessageRulesTest {
     }
 
     @Test
-    void emptyMessageShouldHaveZeroScore() {
+    void emptyMessageShouldHaveZeroScore() throws AnalysisException {
         RuleOutcome result =
                 MessageRules.evaluate("");
 
