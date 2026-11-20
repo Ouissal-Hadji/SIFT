@@ -1,4 +1,5 @@
 package com.threatscan.service;
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -12,8 +13,10 @@ import com.threatscan.exception.InvalidInputException;
 import com.threatscan.model.InputType;
 import com.threatscan.model.ParseResult;
 import com.threatscan.model.ThreatItem;
+
 public class CsvParserService {
-     public ParseResult parse(File file) throws CsvFormatException {
+
+    public ParseResult parse(File file) throws CsvFormatException {
         if (file == null || !file.exists()) {
             throw new CsvFormatException("File not found.");
         }
@@ -29,44 +32,83 @@ public class CsvParserService {
             int lineNo = 0;
             boolean headerSeen = false;
             int nextId = 1;
+            char delimiter = ',';
+            int typeCol = -1;
+            int contentCol = -1;
+            int headerCellCount = 0;
 
             while ((line = reader.readLine()) != null) {
                 lineNo++;
-                if (lineNo == 1 && line.startsWith("\uFEFF")) {
+                if (line.startsWith("\uFEFF")) {
                     line = line.substring(1);
                 }
                 if (line.isBlank()) continue;
 
                 if (!headerSeen) {
-                    String h = line.trim().replace(" ", "").toLowerCase();
-                    if (!h.equals("type,content")) {
-                        throw new CsvFormatException("Invalid CSV: header must be \"type,content\".");
+                    long commas = line.chars().filter(ch -> ch == ',').count();
+                    long semicolons = line.chars().filter(ch -> ch == ';').count();
+                    delimiter = semicolons > commas ? ';' : ',';
+
+                    List<String> headerCells = parseLine(line, delimiter);
+                    for (int i = 0; i < headerCells.size(); i++) {
+                        String col = cleanHeader(headerCells.get(i));
+                        if (col.equals("type") || col.equals("input_type") || col.equals("inputtype")) {
+                            if (typeCol == -1) typeCol = i;
+                        } else if (col.equals("content") || col.equals("text") || col.equals("url")
+                                || col.equals("message") || col.equals("data") || col.equals("input")) {
+                            if (contentCol == -1) contentCol = i;
+                        }
                     }
+
+                    if (typeCol == -1 || contentCol == -1) {
+                        throw new CsvFormatException("Invalid CSV: header must contain \"type\" (or \"input_type\") and \"content\" columns.");
+                    }
+                    headerCellCount = headerCells.size();
                     headerSeen = true;
                     continue;
                 }
 
-                int comma = line.indexOf(',');
-                if (comma < 0) {
-                    errors.add("Line " + lineNo + ": expected 2 columns (type,content).");
-                    continue;
+                String typeStr;
+                String content;
+
+                if (headerCellCount == 2 && typeCol == 0 && contentCol == 1) {
+                    int sep = line.indexOf(delimiter);
+                    if (sep < 0) {
+                        errors.add("Line " + lineNo + ": expected 2 columns (type,content).");
+                        continue;
+                    }
+                    typeStr = unquote(line.substring(0, sep).trim());
+                    content = unquote(line.substring(sep + 1).trim());
+                } else {
+                    List<String> cells = parseLine(line, delimiter);
+                    int maxCol = Math.max(typeCol, contentCol);
+                    if (cells.size() <= maxCol) {
+                        errors.add("Line " + lineNo + ": expected at least " + (maxCol + 1) + " columns.");
+                        continue;
+                    }
+                    typeStr = cells.get(typeCol).trim();
+                    content = cells.get(contentCol).trim();
                 }
-                String typeStr = line.substring(0, comma).trim();
-                String content = unquote(line.substring(comma + 1).trim());
 
                 InputType type;
                 try {
-                    type = InputType.valueOf(typeStr.toUpperCase());
+                    if ("TEXT".equalsIgnoreCase(typeStr) || "MSG".equalsIgnoreCase(typeStr)) {
+                        type = InputType.MESSAGE;
+                    } else {
+                        type = InputType.valueOf(typeStr.toUpperCase());
+                    }
                 } catch (IllegalArgumentException e) {
                     errors.add("Line " + lineNo + ": unknown type \"" + typeStr + "\".");
                     continue;
                 }
+
                 try {
                     InputValidator.validate(content, type);
                 } catch (InvalidInputException e) {
                     errors.add("Line " + lineNo + ": " + e.getMessage());
                     continue;
                 }
+
                 items.add(new ThreatItem(nextId++, type, content));
             }
 
@@ -76,14 +118,42 @@ public class CsvParserService {
         } catch (IOException e) {
             throw new CsvFormatException("Could not read file: " + e.getMessage(), e);
         }
+
         return new ParseResult(items, errors);
     }
 
+    private static List<String> parseLine(String line, char delimiter) {
+        List<String> cells = new ArrayList<>();
+        StringBuilder sb = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                inQuotes = !inQuotes;
+                sb.append(c);
+            } else if (c == delimiter && !inQuotes) {
+                cells.add(unquote(sb.toString()));
+                sb.setLength(0);
+            } else {
+                sb.append(c);
+            }
+        }
+        cells.add(unquote(sb.toString()));
+        return cells;
+    }
+
     private static String unquote(String s) {
+        if (s == null) return "";
+        s = s.trim();
         if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
-            return s.substring(1, s.length() - 1).replace("\"\"", "\"");
+            return s.substring(1, s.length() - 1).replace("\"\"", "\"").trim();
         }
         return s;
     }
-    
+
+    private static String cleanHeader(String h) {
+        if (h == null) return "";
+        h = unquote(h).trim().toLowerCase();
+        return h.replace("-", "_").replace(" ", "");
+    }
 }

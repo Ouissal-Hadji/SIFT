@@ -96,6 +96,36 @@ class CsvParserServiceTest {
     void folderInsteadOfFileThrowsCsvFormatException(@TempDir Path dir) {
         assertNotNull(assertThrows(CsvFormatException.class, () -> parser.parse(dir.toFile())));
     }
+
+    @Test
+    void multiColumnDatasetWithInputTypeHeaderIsParsedCorrectly(@TempDir Path dir) throws Exception {
+        Path f = dir.resolve("dataset.csv");
+        String content = "id,input_type,content,expected_risk_level\n"
+                + "1,URL,https://www.example.edu/courses,Low\n"
+                + "2,MESSAGE,\"Urgent notice, check account\",High\n"
+                + "3,URL,ht!tp://bad-url.com,Not Verified\n";
+        Files.writeString(f, content, StandardCharsets.UTF_8);
+
+        ParseResult r = parser.parse(f.toFile());
+        assertEquals(2, r.getItems().size());
+        assertEquals(1, r.getErrors().size());
+        assertEquals("https://www.example.edu/courses", r.getItems().get(0).getContent());
+        assertEquals("Urgent notice, check account", r.getItems().get(1).getContent());
+        assertTrue(r.getErrors().get(0).startsWith("Line 4:"));
+    }
+
+    @Test
+    void semicolonDelimitedCsvIsParsedCorrectly(@TempDir Path dir) throws Exception {
+        Path f = dir.resolve("semicolon.csv");
+        String content = "type;content\n"
+                + "URL;https://example.com\n"
+                + "MESSAGE;Hello world\n";
+        Files.writeString(f, content, StandardCharsets.UTF_8);
+
+        ParseResult r = parser.parse(f.toFile());
+        assertEquals(2, r.getItems().size());
+        assertTrue(r.getErrors().isEmpty());
+    }
 }
     
 
