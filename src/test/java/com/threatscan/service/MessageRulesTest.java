@@ -1,6 +1,7 @@
 
 package com.threatscan.service;
 
+import com.threatscan.model.RiskLevel;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -53,5 +54,32 @@ class MessageRulesTest {
                 MessageRules.evaluate("");
 
         assertEquals(0, result.score());
+    }
+
+    @Test
+    void labAppointmentMessageShouldHaveZeroScore() {
+        RuleOutcome result = MessageRules.evaluate(
+                "Your lab appointment is confirmed for tomorrow at 2:00 PM. Reply 1 to confirm."
+        );
+        assertEquals(0, result.score());
+        assertEquals(RiskLevel.LOW, ScoreMapper.map(result.score()));
+    }
+
+    @Test
+    void accountVerificationWithIpUrlShouldBeHighRisk() {
+        RuleOutcome result = MessageRules.evaluate(
+                "Notice: Account verification required within 24 hours. Visit http://192.168.1.50/verify to prevent suspension."
+        );
+        assertEquals(8, result.score());
+        assertEquals(RiskLevel.HIGH, ScoreMapper.map(result.score()));
+    }
+
+    @Test
+    void weeklyAccountDigestShouldBeMediumRisk() {
+        RuleOutcome result = MessageRules.evaluate(
+                "Please review your weekly account digest and notification settings."
+        );
+        assertEquals(3, result.score());
+        assertEquals(RiskLevel.MEDIUM, ScoreMapper.map(result.score()));
     }
 }

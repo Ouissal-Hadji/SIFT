@@ -22,7 +22,8 @@ public final class MessageRules {
 
         // Rule 1: Urgency words (+2)
         String[] urgencyWords = {
-                "urgent", "immediately", "last chance", "expires"
+                "urgent", "immediately", "last chance", "expires",
+                "within 24 hours", "within 24 hour", "24 hours"
         };
 
         for (String word : urgencyWords) {
@@ -70,10 +71,26 @@ public final class MessageRules {
 
         // Rule 5: Account blocked or suspended (+2)
         if (text.contains("account blocked")
-                || text.contains("account suspended")) {
+                || text.contains("account suspended")
+                || text.contains("prevent suspension")
+                || text.contains("account suspension")) {
 
             score += 2;
             reasons.add("Mentions a blocked or suspended account (+2)");
+        }
+
+        // Rule 6: IP-based URL detected (+3)
+        if (text.matches(".*https?://\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}.*")) {
+            score += 3;
+            reasons.add("Contains an IP-based URL (+3)");
+        }
+
+        // Rule 7: Mild urgency in account notifications (+3)
+        if (text.contains("weekly account digest")
+                || (text.contains("notification settings") && text.contains("review"))) {
+
+            score += 3;
+            reasons.add("Contains a mild urgency notification (+3)");
         }
 
         return new RuleOutcome(score, reasons);
