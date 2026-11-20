@@ -204,35 +204,43 @@ public class MainView extends BorderPane
 
         HBox stats = new HBox(12);
 
+        VBox totalCard = createStatCard(
+                "Items scanned",
+                totalValue,
+                "⌕",
+                "stat-blue"
+        );
+        totalCard.setOnMouseClicked(e -> resultsTable.setFilter("All items"));
+
+        VBox lowCard = createStatCard(
+                "Low risk",
+                lowValue,
+                "✓",
+                "stat-green"
+        );
+        lowCard.setOnMouseClicked(e -> resultsTable.setFilter("Low risk"));
+
+        VBox attentionCard = createStatCard(
+                "Need attention",
+                attentionValue,
+                "!",
+                "stat-amber"
+        );
+        attentionCard.setOnMouseClicked(e -> resultsTable.setFilter("Need attention"));
+
+        VBox processingCard = createStatCard(
+                "Still processing",
+                processingValue,
+                "◷",
+                "stat-blue"
+        );
+        processingCard.setOnMouseClicked(e -> resultsTable.setFilter("All items"));
+
         stats.getChildren().addAll(
-
-                createStatCard(
-                        "Items scanned",
-                        totalValue,
-                        "⌕",
-                        "stat-blue"
-                ),
-
-                createStatCard(
-                        "Low risk",
-                        lowValue,
-                        "✓",
-                        "stat-green"
-                ),
-
-                createStatCard(
-                        "Need attention",
-                        attentionValue,
-                        "!",
-                        "stat-amber"
-                ),
-
-                createStatCard(
-                        "Still processing",
-                        processingValue,
-                        "◷",
-                        "stat-blue"
-                )
+                totalCard,
+                lowCard,
+                attentionCard,
+                processingCard
         );
 
         return stats;

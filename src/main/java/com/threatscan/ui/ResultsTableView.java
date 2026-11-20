@@ -5,20 +5,26 @@ import com.threatscan.model.ScanResult;
 import com.threatscan.model.Status;
 import com.threatscan.model.ThreatItem;
 
+import javafx.beans.Observable;
 import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleStringProperty;
 
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
 
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.util.HashMap;
@@ -32,10 +38,21 @@ public class ResultsTableView extends VBox {
             new TableView<>();
 
     private final ObservableList<ResultRow> rows =
-            FXCollections.observableArrayList();
+            FXCollections.observableArrayList(row -> new Observable[]{
+                    row.riskProperty(),
+                    row.statusProperty()
+            });
+
+    private final FilteredList<ResultRow> filteredRows =
+            new FilteredList<>(rows, r -> true);
 
     private final Map<Integer, ResultRow> rowsById =
             new HashMap<>();
+
+    private final ComboBox<String> filterBox = new ComboBox<>();
+
+    private final Label placeholderLabel =
+            new Label("No scan results yet. Start a new scan.");
 
     private Consumer<ThreatItem> selectionAction;
 
@@ -49,21 +66,41 @@ public class ResultsTableView extends VBox {
         setPadding(Insets.EMPTY);
         setSpacing(0);
 
-        Label title = new Label("Recent scan results");
+        HBox header = new HBox(12);
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.setPadding(new Insets(14, 19, 14, 19));
 
+        Label title = new Label("Recent scan results");
         title.getStyleClass().add("panel-title");
 
-        title.setPadding(
-                new Insets(17, 19, 14, 19)
-        );
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        table.setItems(rows);
+        HBox filterContainer = new HBox(8);
+        filterContainer.setAlignment(Pos.CENTER_LEFT);
 
-        table.setPlaceholder(
-                new Label(
-                        "No scan results yet. Start a new scan."
-                )
+        Label filterLabel = new Label("Filter:");
+        filterLabel.getStyleClass().add("field-label");
+
+        filterBox.getStyleClass().add("filter-box");
+        filterBox.getItems().addAll(
+                "All items",
+                "Low risk",
+                "Need attention",
+                "High risk",
+                "Medium risk",
+                "Not verified"
         );
+        filterBox.setValue("All items");
+        filterBox.valueProperty().addListener((obs, oldVal, newVal) -> applyFilter(newVal));
+
+        filterContainer.getChildren().addAll(filterLabel, filterBox);
+        header.getChildren().addAll(title, spacer, filterContainer);
+
+        table.setItems(filteredRows);
+
+        placeholderLabel.getStyleClass().add("hint");
+        table.setPlaceholder(placeholderLabel);
 
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
 
@@ -178,7 +215,7 @@ table.getColumns().add(detailsColumn);
         VBox.setVgrow(table, Priority.ALWAYS);
 
         getChildren().addAll(
-                title,
+                header,
                 table
         );
     }
@@ -200,7 +237,7 @@ table.getColumns().add(detailsColumn);
 
         rows.add(row);
 
-        if (table.getSelectionModel().getSelectedItem() == null) {
+        if (table.getSelectionModel().getSelectedItem() == null && filteredRows.contains(row)) {
 
             table.getSelectionModel().select(row);
         }
@@ -284,6 +321,11 @@ table.getColumns().add(detailsColumn);
 
         table.refresh();
 
+        if (table.getSelectionModel().getSelectedItem() == null && filteredRows.contains(row)) {
+
+            table.getSelectionModel().select(row);
+        }
+
         if (table.getSelectionModel().getSelectedItem() == row
                 && selectionAction != null) {
 
@@ -298,6 +340,62 @@ table.getColumns().add(detailsColumn);
         rowsById.clear();
 
         table.getSelectionModel().clearSelection();
+
+        placeholderLabel.setText("No scan results yet. Start a new scan.");
+    }
+
+    public void setFilter(String filter) {
+
+        if (filterBox != null && filter != null) {
+            filterBox.setValue(filter);
+        }
+    }
+
+    public String getFilter() {
+
+        return filterBox != null ? filterBox.getValue() : "All items";
+    }
+
+    public void applyFilter(String filter) {
+
+        if (filter == null || "All items".equalsIgnoreCase(filter) || "All".equalsIgnoreCase(filter)) {
+            filteredRows.setPredicate(row -> true);
+        } else if ("Low risk".equalsIgnoreCase(filter) || "LOW".equalsIgnoreCase(filter)) {
+            filteredRows.setPredicate(row -> "LOW".equalsIgnoreCase(row.riskProperty().get()));
+        } else if ("Need attention".equalsIgnoreCase(filter)) {
+            filteredRows.setPredicate(row -> {
+                String r = row.riskProperty().get();
+                return "MEDIUM".equalsIgnoreCase(r)
+                        || "HIGH".equalsIgnoreCase(r)
+                        || "NOT_VERIFIED".equalsIgnoreCase(r);
+            });
+        } else if ("High risk".equalsIgnoreCase(filter) || "HIGH".equalsIgnoreCase(filter)) {
+            filteredRows.setPredicate(row -> "HIGH".equalsIgnoreCase(row.riskProperty().get()));
+        } else if ("Medium risk".equalsIgnoreCase(filter) || "MEDIUM".equalsIgnoreCase(filter)) {
+            filteredRows.setPredicate(row -> "MEDIUM".equalsIgnoreCase(row.riskProperty().get()));
+        } else if ("Not verified".equalsIgnoreCase(filter) || "NOT_VERIFIED".equalsIgnoreCase(filter)) {
+            filteredRows.setPredicate(row -> "NOT_VERIFIED".equalsIgnoreCase(row.riskProperty().get()));
+        } else {
+            filteredRows.setPredicate(row -> true);
+        }
+
+        if (rows.isEmpty()) {
+            placeholderLabel.setText("No scan results yet. Start a new scan.");
+        } else {
+            placeholderLabel.setText("No results match the selected filter.");
+        }
+
+        ResultRow selected = table.getSelectionModel().getSelectedItem();
+        if (selected != null && !filteredRows.contains(selected)) {
+            if (!filteredRows.isEmpty()) {
+                table.getSelectionModel().select(0);
+            } else {
+                table.getSelectionModel().clearSelection();
+                if (selectionAction != null) {
+                    selectionAction.accept(null);
+                }
+            }
+        }
     }
 
     public ScanResult getResultFor(ThreatItem item) {

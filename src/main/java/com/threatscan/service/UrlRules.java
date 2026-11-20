@@ -10,15 +10,14 @@ import java.util.Locale;
 import java.util.Set;
 
 public final class UrlRules {
-     private static final Set<String> SHORTENERS = Set.of(
+    private static final Set<String> SHORTENERS = Set.of(
             "bit.ly",
             "tinyurl.com",
             "t.co",
             "goo.gl",
             "ow.ly",
             "is.gd",
-            "buff.ly"
-    );
+            "buff.ly");
 
     private UrlRules() {
     }
@@ -140,5 +139,5 @@ public final class UrlRules {
 
         return host.contains(":");
     }
-}
 
+}

@@ -95,6 +95,16 @@
 .stat-card {
   -fx-padding: 14px 15px;
   -fx-min-height: 76px;
+  -fx-cursor: hand;
+}
+
+.stat-card:hover {
+  -fx-border-color: #3b558c;
+}
+
+.filter-box {
+  -fx-pref-width: 145px;
+  -fx-font-size: 12px;
 }
 
 .stat-icon {
