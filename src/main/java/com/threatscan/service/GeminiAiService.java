@@ -46,6 +46,8 @@ public class GeminiAiService {
 
     public record AiAssessment(RiskLevel risk, String explanation) {}
 
+    public record DetailedAiResponse(String problemDetails, String proposedSolution) {}
+
     public static synchronized GeminiAiService getInstance() {
         if (instance == null) {
             instance = new GeminiAiService();
@@ -141,6 +143,118 @@ public class GeminiAiService {
             LOG.log(Level.FINE, "Unexpected error in Gemini assessment: " + t.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Generates a detailed threat breakdown and concrete remediation steps on demand.
+     * Fails gracefully if unconfigured or on network/API failure.
+     */
+    public DetailedAiResponse explainProblemAndSolution(InputType type, String content, int ruleScore,
+            RiskLevel ruleRisk, List<String> ruleReasons) {
+        String key = getApiKey();
+        if (key == null || key.isBlank()) {
+            return null;
+        }
+
+        HttpClient client = getOrCreateHttpClient();
+        if (client == null) {
+            return null;
+        }
+
+        try {
+            String triggers = (ruleReasons != null && !ruleReasons.isEmpty())
+                    ? String.join("; ", ruleReasons)
+                    : "No specific rule flags triggered.";
+
+            String prompt = "You are a cybersecurity expert analyzing a scanned input.\n"
+                    + "Input Type: " + type + "\n"
+                    + "Input Content: " + content + "\n"
+                    + "Rule-based score: " + ruleScore + "/10 (Risk: " + (ruleRisk != null ? ruleRisk.name() : "UNKNOWN") + ")\n"
+                    + "Triggers: " + triggers + "\n\n"
+                    + "Provide a detailed threat breakdown and an actionable solution.\n"
+                    + "Do not use hype adjectives or marketing words. Be concise, direct, and factual.\n"
+                    + "Respond in EXACTLY the following structure:\n"
+                    + "PROBLEM_DETAILS: [2 to 3 sentences explaining the technical risk, attack vectors, or deceptive techniques present in this input.]\n"
+                    + "PROPOSED_SOLUTION: [2 to 3 practical steps for the user or administrator to handle or mitigate this issue.]";
+
+            String requestBody = buildJsonRequestBody(prompt);
+            String url = String.format(API_URL_TEMPLATE, DEFAULT_MODEL);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Content-Type", "application/json")
+                    .header("x-goog-api-key", key)
+                    .timeout(Duration.ofSeconds(25))
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+
+            if (response.statusCode() == 200) {
+                return parseDetailedResponse(response.body());
+            } else {
+                LOG.log(Level.FINE, "Gemini API returned HTTP " + response.statusCode() + ": " + response.body());
+                return null;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.log(Level.FINE, "Gemini request interrupted");
+            return null;
+        } catch (IOException e) {
+            LOG.log(Level.FINE, "Gemini request failed (offline or network error): " + e.getMessage());
+            return null;
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "Unexpected error in Gemini detailed explanation: " + t.getMessage());
+            return null;
+        }
+    }
+
+    DetailedAiResponse parseDetailedResponse(String responseJson) {
+        if (responseJson == null || responseJson.isBlank()) {
+            return null;
+        }
+
+        Matcher textMatcher = TEXT_PATTERN.matcher(responseJson);
+        if (!textMatcher.find()) {
+            return null;
+        }
+
+        String rawText = jsonUnescape(textMatcher.group(1));
+        if (rawText.isBlank()) {
+            return null;
+        }
+
+        String problemDetails = "";
+        String proposedSolution = "";
+
+        Pattern detailPat = Pattern.compile("(?is)(?:\\*\\*)?PROBLEM_DETAILS:?\\*?\\*?\\s*(.*?)(?=(?:\\*\\*)?PROPOSED_SOLUTION:?\\*?\\*?|$)");
+        Pattern solutionPat = Pattern.compile("(?is)(?:\\*\\*)?PROPOSED_SOLUTION:?\\*?\\*?\\s*(.*)");
+
+        Matcher dMatcher = detailPat.matcher(rawText);
+        if (dMatcher.find()) {
+            problemDetails = cleanText(dMatcher.group(1));
+        }
+
+        Matcher sMatcher = solutionPat.matcher(rawText);
+        if (sMatcher.find()) {
+            proposedSolution = cleanText(sMatcher.group(1));
+        }
+
+        if (problemDetails.isBlank() && proposedSolution.isBlank()) {
+            problemDetails = cleanText(rawText);
+            proposedSolution = "Exercise caution with this input. Verify the sender or domain through an independent official channel.";
+        } else if (proposedSolution.isBlank()) {
+            proposedSolution = "Do not click links or provide credentials. Check the address directly via an official browser bookmark.";
+        }
+
+        return new DetailedAiResponse(problemDetails, proposedSolution);
+    }
+
+    private static String cleanText(String s) {
+        if (s == null) return "";
+        return s.replace("—", ", ")
+                .replaceAll("(?m)^\\s*\\*\\s+", "• ")
+                .trim();
     }
 
     private String buildPrompt(InputType type, String content, int ruleScore, RiskLevel ruleRisk) {

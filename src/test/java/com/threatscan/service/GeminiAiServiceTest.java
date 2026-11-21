@@ -133,4 +133,28 @@ class GeminiAiServiceTest {
 
         assertThrows(AnalysisException.class, () -> analyzer.analyze(item));
     }
+
+    @Test
+    void testParseDetailedResponseExtractsProblemAndSolution() {
+        GeminiAiService service = new GeminiAiService();
+        String json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"PROBLEM_DETAILS: The URL contains embedded credentials and uses unencrypted HTTP.\\n\\nPROPOSED_SOLUTION: Block the domain and report the email message to your IT team.\"}]}}]}";
+
+        GeminiAiService.DetailedAiResponse resp = service.parseDetailedResponse(json);
+
+        assertNotNull(resp);
+        assertTrue(resp.problemDetails().contains("embedded credentials"));
+        assertTrue(resp.proposedSolution().contains("Block the domain"));
+    }
+
+    @Test
+    void testParseDetailedResponseRemovesEmDash() {
+        GeminiAiService service = new GeminiAiService();
+        String json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"PROBLEM_DETAILS: Malicious link — high danger of phishing.\\nPROPOSED_SOLUTION: Do not open — report immediately.\"}]}}]}";
+
+        GeminiAiService.DetailedAiResponse resp = service.parseDetailedResponse(json);
+
+        assertNotNull(resp);
+        assertFalse(resp.problemDetails().contains("—"));
+        assertFalse(resp.proposedSolution().contains("—"));
+    }
 }

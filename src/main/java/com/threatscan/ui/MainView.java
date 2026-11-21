@@ -10,7 +10,11 @@ import com.threatscan.service.GeminiAiService;
 import com.threatscan.service.ProgressListener;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import javafx.application.Platform;
 
@@ -20,7 +24,6 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextInputDialog;
 
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
@@ -49,6 +52,10 @@ public class MainView extends BorderPane
     private final Label processingValue = new Label("0");
 
     private final VBox detailContent = new VBox(10);
+
+    private ThreatItem currentSelectedItem;
+    private final Map<Integer, GeminiAiService.DetailedAiResponse> aiDetailsCache = new HashMap<>();
+    private final Set<Integer> aiPending = new HashSet<>();
 
     public MainView() {
 
@@ -125,21 +132,22 @@ public class MainView extends BorderPane
                 Priority.ALWAYS
         );
 
-        HBox rightSection = new HBox(12);
+        HBox rightSection = new HBox(16);
         rightSection.setAlignment(Pos.CENTER_RIGHT);
 
-        Button aiButton = new Button();
-        updateAiButton(aiButton);
-        aiButton.getStyleClass().add("btn-quiet");
-        aiButton.setOnAction(e -> promptForApiKey(aiButton));
+        Label aiStatus = new Label(
+                GeminiAiService.getInstance().isConfigured()
+                        ? "●  Gemini AI ready"
+                        : "○  Gemini AI idle"
+        );
+        aiStatus.getStyleClass().add("header-status");
 
         Label live = new Label(
                 "●  Security scanner"
         );
-
         live.getStyleClass().add("header-status");
 
-        rightSection.getChildren().addAll(aiButton, live);
+        rightSection.getChildren().addAll(aiStatus, live);
 
         titleLine.getChildren().addAll(
                 logo,
@@ -152,32 +160,6 @@ public class MainView extends BorderPane
 
         return header;
     }
-
-    private void updateAiButton(Button btn) {
-        if (GeminiAiService.getInstance().isConfigured()) {
-            btn.setText("AI: Active");
-        } else {
-            btn.setText("AI: Set Key");
-        }
-    }
-
-    private void promptForApiKey(Button btn) {
-        TextInputDialog dialog = new TextInputDialog(GeminiAiService.getInstance().getApiKey());
-        dialog.setTitle("Gemini AI Configuration");
-        dialog.setHeaderText("Gemini AI Secondary Assessment");
-        if (GeminiAiService.getInstance().isConfigured()) {
-            dialog.setContentText("API key is active. Update or clear to disable:");
-        } else {
-            dialog.setContentText("Enter Gemini API key (or leave empty to disable AI):");
-        }
-
-        dialog.showAndWait().ifPresent(key -> {
-            GeminiAiService.getInstance().setApiKey(key.trim());
-            updateAiButton(btn);
-        });
-    }
-
-    
 
     private ScrollPane createMainContent() {
 
@@ -575,12 +557,12 @@ public class MainView extends BorderPane
     private void showDetails(ThreatItem item) {
 
         if (item == null) {
-
+            currentSelectedItem = null;
             showEmptyDetails();
-
             return;
         }
 
+        currentSelectedItem = item;
         ScanResult result =
                 resultsTable.getResultFor(item);
 
@@ -667,13 +649,10 @@ public class MainView extends BorderPane
 
         List<String> reasons = result.getReasons();
         List<String> ruleReasons = new ArrayList<>();
-        String aiReason = null;
 
         if (reasons != null) {
             for (String r : reasons) {
-                if (r != null && r.startsWith("AI Assessment")) {
-                    aiReason = r;
-                } else if (r != null && !r.isBlank()) {
+                if (r != null && !r.startsWith("AI Assessment") && !r.isBlank()) {
                     ruleReasons.add(r);
                 }
             }
@@ -704,19 +683,70 @@ public class MainView extends BorderPane
             detailContent.getChildren().add(noReasons);
         }
 
-        if (aiReason != null) {
-            Label aiTitle = new Label("AI secondary assessment");
-            aiTitle.getStyleClass().add("detail-heading");
-            VBox.setMargin(aiTitle, new Insets(12, 0, 0, 0));
-
-            Label aiLabel = new Label(aiReason);
-            aiLabel.getStyleClass().add("detail-copy");
-            aiLabel.setWrapText(true);
-
-            detailContent.getChildren().addAll(aiTitle, aiLabel);
-        }
+        // On-demand Gemini AI threat analysis and solution
+        renderAiSection(item, result);
 
         addSafetyTip();
+    }
+
+    private void renderAiSection(ThreatItem item, ScanResult result) {
+        if (!GeminiAiService.getInstance().isConfigured()) {
+            Label hint = new Label("AI analysis is optional. Set GEMINI_API_KEY in .env to enable on-demand threat explanations.");
+            hint.getStyleClass().add("hint");
+            hint.setWrapText(true);
+            detailContent.getChildren().add(hint);
+            return;
+        }
+
+        int itemId = item.getId();
+        if (aiDetailsCache.containsKey(itemId)) {
+            GeminiAiService.DetailedAiResponse ai = aiDetailsCache.get(itemId);
+            VBox box = new VBox(8);
+            box.getStyleClass().add("ai-box");
+
+            Label problemHeader = new Label("AI threat explanation");
+            problemHeader.getStyleClass().add("ai-heading");
+
+            Label problemText = new Label(ai.problemDetails());
+            problemText.getStyleClass().add("ai-text");
+            problemText.setWrapText(true);
+
+            Label solutionHeader = new Label("Proposed solution");
+            solutionHeader.getStyleClass().add("ai-heading");
+
+            Label solutionText = new Label(ai.proposedSolution());
+            solutionText.getStyleClass().add("ai-text");
+            solutionText.setWrapText(true);
+
+            box.getChildren().addAll(problemHeader, problemText, solutionHeader, solutionText);
+            detailContent.getChildren().add(box);
+        } else if (aiPending.contains(itemId)) {
+            Label pendingLabel = new Label("◌  Analyzing threat with Gemini AI...");
+            pendingLabel.getStyleClass().add("detail-status");
+            detailContent.getChildren().add(pendingLabel);
+        } else {
+            Button explainBtn = new Button("Explain threat with AI");
+            explainBtn.getStyleClass().add("btn");
+            explainBtn.setOnAction(e -> {
+                aiPending.add(itemId);
+                showDetails(item);
+                controller.explainWithAi(item, result, resp -> {
+                    aiPending.remove(itemId);
+                    if (resp != null) {
+                        aiDetailsCache.put(itemId, resp);
+                    } else {
+                        aiDetailsCache.put(itemId, new GeminiAiService.DetailedAiResponse(
+                                "AI service unavailable. Please check internet connection or your API key in .env.",
+                                "Follow standard safety practices and verify this item through official channels."
+                        ));
+                    }
+                    if (currentSelectedItem != null && currentSelectedItem.getId() == itemId) {
+                        showDetails(item);
+                    }
+                });
+            });
+            detailContent.getChildren().add(explainBtn);
+        }
     }
 
     

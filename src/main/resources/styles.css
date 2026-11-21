@@ -432,3 +432,23 @@
   -fx-background-color: #3978e8;
   -fx-background-radius: 10px;
 }
+
+.ai-box {
+  -fx-padding: 12px;
+  -fx-background-color: #0c1834;
+  -fx-border-color: #273b64;
+  -fx-border-radius: 9px;
+  -fx-background-radius: 9px;
+  -fx-spacing: 6px;
+}
+
+.ai-heading {
+  -fx-text-fill: #92bcf7;
+  -fx-font-size: 11px;
+  -fx-font-weight: bold;
+}
+
+.ai-text {
+  -fx-text-fill: #dbe4f4;
+  -fx-font-size: 11px;
+}

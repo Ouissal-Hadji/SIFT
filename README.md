@@ -1,74 +1,31 @@
-# threatscan
-Multi-threaded desktop app (Java/JavaFX) that scans URLs and text messages for phishing and security threats, with real-time progress and risk levels.
+# ThreatScan – Sprint N°01
 
-Concurrency Programming mini-project, Université Constantine 2 (2026-2027) - **Sprint N°01**.
+Concurrency Programming mini-project 2026-2027 – Université Abdelhamid Mehri – Constantine 2
 
-## Requirements (everyone installs the SAME versions)
-- **JDK 21** (Temurin), **Maven 3.9+**, **Git**
-- IDE: VS Code (Extension Pack for Java + Maven for Java) or IntelliJ IDEA
+## Team information
 
-## Quick start
-```bash
-git clone https://github.com/Ouissal-Hadji/threatscan.git
-cd threatscan
+| Member | Student group | Role |
+|---|---|---|
+| Lina Amier | Group 1 | **P1 – User interface.** Builds the JavaFX screens: main window, input panel (text area, type selector, Analyze / Import CSV / Clear / Cancel buttons), results table with colored risk badges and status, progress bar and details panel (`MainApp`, `ui/*`, `styles.css`). |
+| Ouissal Hadji | Group 5 | **P2 – Core architecture, integration and AI bonus.** Defines the shared model and interfaces, writes the sequential analysis engine (`AnalysisService`) and the `AnalysisController` that connects the interface to the backend, sets up the project (`pom.xml`, repository) and integrates the work of the team. Also implemented the optional Gemini AI explanation (`GeminiAiService`, `HybridThreatAnalyzer`, `AiAnalyzer`). |
+| Chelihi Serine Soundous | Group 5 | **P3 – Input validation, CSV parsing and error handling.** Validates typed input (empty, too long, malformed URL) and reads CSV files (headers, delimiters, invalid rows) so that bad data never crashes the application (`InputValidator`, `CsvParserService`, exceptions). |
+| Redjaimi Cheima | Group 5 | **P4 – Detection engine.** Writes the rule-based detection: URL rules, message rules and the score-to-risk mapping (`RuleBasedAnalyzer`, `UrlRules`, `MessageRules`, `ScoreMapper`) with their tests. |
+
+## GUI framework used
+
+JavaFX 21
+
+## Detection option selected
+
+**Option A – Rule-Based Detection** (local Java rules for URLs and messages; the cumulative score is mapped to Low, Medium or High; anything that cannot be verified is reported as Not Verified).
+
+**Bonus (optional) – AI integration.** A secondary Gemini AI explanation can be requested on demand for a result. It never changes the rule-based risk level, and it fails gracefully (no API key, no network, timeout, invalid response): the application works completely without it.
+
+## How to run
+
+Requirements: JDK 21 and Maven 3.9+ (JavaFX is downloaded automatically by Maven).
+
+```
 mvn compile
-mvn javafx:run      # a small window "ThreatScan - environment OK" must appear
-```
-
-## Who owns what (ONE owner per file - only the owner edits it)
-| Person | Role | Branch | Files |
-|---|---|---|---|
-| **P1** | UI | `feature/ui` | `MainApp`, `ui/*`, `resources/styles.css` |
-| **P2** (leader) | Core, threads, integration | `feature/core` | `controller/AnalysisController`, `service/AnalysisService`, `model/*` (except ParseResult), `service/ThreatAnalyzer`, `service/ProgressListener`, `pom.xml`, `README.md` |
-| **P3** | Input, CSV, errors | `feature/input` | `exception/InvalidInputException`, `exception/CsvFormatException`, `exception/AnalysisException` (already created, may extend), `model/ParseResult`, `service/InputValidator`, `service/CsvParserService`, optional `ApiAnalyzer`, `AiAnalyzer`, test CSV files |
-| **P4** | Detection (rule-based) | `feature/detection` | `service/RuleBasedAnalyzer`, `UrlRules`, `MessageRules`, `ScoreMapper`, `RuleOutcome`, `UrlRulesTest`, `MessageRulesTest` |
-
-## Frozen contracts (already in `main`, do NOT change without asking P2)
-`InputType`, `RiskLevel`, `Status`, `ThreatItem`, `ScanResult`, `AnalysisException`, `ThreatAnalyzer`, `ProgressListener`.
-
-Coming from P2 (code against these signatures from day 1):
-```java
-public class AnalysisController {                       // P1 calls it
-    public AnalysisController(ProgressListener listener)
-    public void analyzeSingle(String text, InputType type)
-    public void analyzeCsv(File file)
-    public void cancel()
-    public void shutdown()
-}
-// P3
-public class InputValidator   { public static void validate(String text, InputType type) throws InvalidInputException }
-public class CsvParserService { public ParseResult parse(File file) throws CsvFormatException }
-public class ParseResult      { public List<ThreatItem> getItems(); public List<String> getErrors() }
-// P4
-public class RuleBasedAnalyzer implements ThreatAnalyzer { public RuleBasedAnalyzer() }
-public class UrlRules     { public static RuleOutcome evaluate(String url) throws AnalysisException }
-public class MessageRules { public static RuleOutcome evaluate(String message) }
-public class ScoreMapper  { public static RiskLevel map(int score) }
-public record RuleOutcome(int score, List<String> reasons) {}
-```
-- All `ProgressListener` callbacks arrive on the **JavaFX thread** (P1 can update controls directly).
-- `ThreatAnalyzer` implementations are called from several threads: keep them **stateless**.
-- If a check fails, throw `AnalysisException` -> shown as **Not Verified**. Never show "Safe" when unsure.
-
-## Golden rules
-1. If an item cannot be verified (timeout, bad format, API error) -> **Not Verified**, never "Safe".
-2. The app must **never crash** on bad input.
-3. UI and detection logic stay in **separate classes**.
-
-## Git workflow
-1. **Never commit directly to `main`.** Work on your own branch:
-   ```bash
-   git checkout -b feature/ui        # (your branch name from the table)
-   git push -u origin feature/ui
-   ```
-2. Small commits, clear messages: `ui: add results table`, `input: csv skips bad rows`.
-3. Before pushing: `git pull --rebase origin main`, check that `mvn compile` passes, then `git push`.
-4. Open a **Pull Request** to `main`; another teammate reviews. P2 merges in this order: P4 -> P3 -> P2 -> P1.
-5. Only edit files you own. Do not reformat other people's files. Never commit API keys (use the `THREAT_API_KEY` environment variable).
-
-## CSV format
-```
-type,content
-URL,http://192.168.1.5/paypal-login
-MESSAGE,"URGENT: your account is blocked, send your password now"
+mvn javafx:run
 ```

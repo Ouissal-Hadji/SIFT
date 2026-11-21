@@ -34,10 +34,15 @@ public class AnalysisController {
         t.setDaemon(true);
         return t;
     });
+    private final ExecutorService aiExecutor = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "gemini-ai-thread");
+        t.setDaemon(true);
+        return t;
+    });
 
-    /** Normal use (P1): callbacks are delivered on the JavaFX thread. */
+    /** Normal use (P1): callbacks are delivered on the JavaFX thread. Scans run instantly via rule engine. */
     public AnalysisController(ProgressListener listener) {
-        this(listener, Platform::runLater, new HybridThreatAnalyzer(), new CsvParserService());
+        this(listener, Platform::runLater, new RuleBasedAnalyzer(), new CsvParserService());
     }
 
     /** Full constructor (tests without JavaFX, or another analyzer). */
@@ -156,9 +161,35 @@ public class AnalysisController {
         service.cancel();
     }
 
+    public void explainWithAi(ThreatItem item, ScanResult result,
+            java.util.function.Consumer<GeminiAiService.DetailedAiResponse> callback) {
+        if (item == null || result == null || callback == null) {
+            if (callback != null) {
+                callback.accept(null);
+            }
+            return;
+        }
+        aiExecutor.submit(() -> {
+            try {
+                GeminiAiService.DetailedAiResponse resp = GeminiAiService.getInstance().explainProblemAndSolution(
+                        item.getType(),
+                        item.getContent(),
+                        result.getScore(),
+                        result.getRisk(),
+                        result.getReasons()
+                );
+                Platform.runLater(() -> callback.accept(resp));
+            } catch (Throwable t) {
+                LOG.log(Level.FINE, "Error during AI explanation: " + t.getMessage());
+                Platform.runLater(() -> callback.accept(null));
+            }
+        });
+    }
+
     public void shutdown() {
         service.cancel();
         worker.shutdownNow();
+        aiExecutor.shutdownNow();
     }
 
     // ---------------------------------------------------------------- internals
