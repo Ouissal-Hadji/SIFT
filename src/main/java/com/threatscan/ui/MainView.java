@@ -2,20 +2,25 @@ package com.threatscan.ui;
 
 import com.threatscan.controller.AnalysisController;
 
-import com.threatscan.model.InputType;
 import com.threatscan.model.RiskLevel;
 import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
 
+import com.threatscan.service.GeminiAiService;
 import com.threatscan.service.ProgressListener;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import javafx.application.Platform;
 
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextInputDialog;
 
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
@@ -23,7 +28,6 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
 import java.io.File;
-import java.util.List;
 
 public class MainView extends BorderPane
         implements ProgressListener {
@@ -121,22 +125,56 @@ public class MainView extends BorderPane
                 Priority.ALWAYS
         );
 
+        HBox rightSection = new HBox(12);
+        rightSection.setAlignment(Pos.CENTER_RIGHT);
+
+        Button aiButton = new Button();
+        updateAiButton(aiButton);
+        aiButton.getStyleClass().add("btn-quiet");
+        aiButton.setOnAction(e -> promptForApiKey(aiButton));
+
         Label live = new Label(
                 "●  Security scanner"
         );
 
         live.getStyleClass().add("header-status");
 
+        rightSection.getChildren().addAll(aiButton, live);
+
         titleLine.getChildren().addAll(
                 logo,
                 brandText,
                 spacer,
-                live
+                rightSection
         );
 
         header.getChildren().add(titleLine);
 
         return header;
+    }
+
+    private void updateAiButton(Button btn) {
+        if (GeminiAiService.getInstance().isConfigured()) {
+            btn.setText("AI: Active");
+        } else {
+            btn.setText("AI: Set Key");
+        }
+    }
+
+    private void promptForApiKey(Button btn) {
+        TextInputDialog dialog = new TextInputDialog(GeminiAiService.getInstance().getApiKey());
+        dialog.setTitle("Gemini AI Configuration");
+        dialog.setHeaderText("Gemini AI Secondary Assessment");
+        if (GeminiAiService.getInstance().isConfigured()) {
+            dialog.setContentText("API key is active. Update or clear to disable:");
+        } else {
+            dialog.setContentText("Enter Gemini API key (or leave empty to disable AI):");
+        }
+
+        dialog.showAndWait().ifPresent(key -> {
+            GeminiAiService.getInstance().setApiKey(key.trim());
+            updateAiButton(btn);
+        });
     }
 
     
@@ -607,7 +645,7 @@ public class MainView extends BorderPane
 
         Label score = new Label(
                 risk == RiskLevel.NOT_VERIFIED
-                        ? "Risk score: —"
+                        ? "Risk score: N/A"
                         : "Risk score: " + result.getScore()
         );
 
@@ -628,44 +666,54 @@ public class MainView extends BorderPane
         );
 
         List<String> reasons = result.getReasons();
+        List<String> ruleReasons = new ArrayList<>();
+        String aiReason = null;
 
-        if (reasons != null && !reasons.isEmpty()) {
+        if (reasons != null) {
+            for (String r : reasons) {
+                if (r != null && r.startsWith("AI Assessment")) {
+                    aiReason = r;
+                } else if (r != null && !r.isBlank()) {
+                    ruleReasons.add(r);
+                }
+            }
+        }
 
-            for (String reason : reasons) {
-
+        if (!ruleReasons.isEmpty()) {
+            for (String reason : ruleReasons) {
                 Label reasonLabel = new Label(
                         "•  " + reason
                 );
-
                 reasonLabel.getStyleClass().add("reason-item");
-
                 reasonLabel.setWrapText(true);
-
                 detailContent.getChildren().add(reasonLabel);
             }
-
         } else if (result.getMessage() != null
                 && !result.getMessage().isBlank()) {
-
             Label message = new Label(
                     result.getMessage()
             );
-
             message.getStyleClass().add("detail-copy");
-
             message.setWrapText(true);
-
             detailContent.getChildren().add(message);
-
         } else {
-
             Label noReasons = new Label(
                     "No suspicious indicators were reported."
             );
-
             noReasons.getStyleClass().add("detail-copy");
-
             detailContent.getChildren().add(noReasons);
+        }
+
+        if (aiReason != null) {
+            Label aiTitle = new Label("AI secondary assessment");
+            aiTitle.getStyleClass().add("detail-heading");
+            VBox.setMargin(aiTitle, new Insets(12, 0, 0, 0));
+
+            Label aiLabel = new Label(aiReason);
+            aiLabel.getStyleClass().add("detail-copy");
+            aiLabel.setWrapText(true);
+
+            detailContent.getChildren().addAll(aiTitle, aiLabel);
         }
 
         addSafetyTip();

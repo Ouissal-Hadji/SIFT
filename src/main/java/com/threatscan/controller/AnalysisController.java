@@ -37,7 +37,7 @@ public class AnalysisController {
 
     /** Normal use (P1): callbacks are delivered on the JavaFX thread. */
     public AnalysisController(ProgressListener listener) {
-        this(listener, Platform::runLater, new RuleBasedAnalyzer(), new CsvParserService());
+        this(listener, Platform::runLater, new HybridThreatAnalyzer(), new CsvParserService());
     }
 
     /** Full constructor (tests without JavaFX, or another analyzer). */

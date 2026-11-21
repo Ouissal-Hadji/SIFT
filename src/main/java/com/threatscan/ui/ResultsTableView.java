@@ -276,9 +276,9 @@ table.getColumns().add(detailsColumn);
 
         row.status.set("Analyzing");
 
-        row.risk.set("—");
+        row.risk.set("-");
 
-        row.score.set("—");
+        row.score.set("-");
 
         row.details.set("Analysis in progress");
 
@@ -318,7 +318,7 @@ table.getColumns().add(detailsColumn);
 
         row.score.set(
                 risk == RiskLevel.NOT_VERIFIED
-                        ? "—"
+                        ? "-"
                         : String.valueOf(result.getScore())
         );
 
@@ -531,9 +531,9 @@ table.getColumns().add(detailsColumn);
 
             if (empty || risk == null
                     || risk.isBlank()
-                    || "—".equals(risk)) {
+                    || "-".equals(risk)) {
 
-                setText("—");
+                setText("-");
 
                 setGraphic(null);
 
@@ -588,13 +588,13 @@ table.getColumns().add(detailsColumn);
         private final SimpleStringProperty type;
 
         private final SimpleStringProperty risk =
-                new SimpleStringProperty("—");
+                new SimpleStringProperty("-");
 
         private final SimpleStringProperty status =
                 new SimpleStringProperty("Waiting");
 
         private final SimpleStringProperty score =
-                new SimpleStringProperty("—");
+                new SimpleStringProperty("-");
 
         private final SimpleStringProperty details =
                 new SimpleStringProperty("Waiting for analysis");
