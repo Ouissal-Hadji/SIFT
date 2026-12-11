@@ -12,8 +12,8 @@ public class ParseResult {
     }
 
     public ParseResult(List<ThreatItem> items, List<String> errors, List<ScanResult> invalidResults) {
-        this.items = List.copyOf(items);
-        this.errors = List.copyOf(errors);
+        this.items = items == null ? List.of() : List.copyOf(items);
+        this.errors = errors == null ? List.of() : List.copyOf(errors);
         this.invalidResults = invalidResults == null ? List.of() : List.copyOf(invalidResults);
     }
 

@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class UrlRules {
     private static final Set<String> SHORTENERS = Set.of(
@@ -19,6 +20,12 @@ public final class UrlRules {
             "is.gd",
             "buff.ly");
 
+    private static final List<String> SUSPICIOUS_WORDS = List.of(
+            "login", "verify", "secure", "update", "account");
+
+    private static final Pattern IPV4_PATTERN = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
+    private static final Pattern DOT_SPLIT_PATTERN = Pattern.compile("\\.");
+
     private UrlRules() {
     }
 
@@ -29,8 +36,10 @@ public final class UrlRules {
             throw new AnalysisException("URL is empty");
         }
 
+        String trimmedUrl = url.trim();
+
         try {
-            URI uri = new URI(url.trim());
+            URI uri = new URI(trimmedUrl);
 
             String scheme = uri.getScheme();
             String host = uri.getHost();
@@ -56,21 +65,20 @@ public final class UrlRules {
             }
 
             // Rule 2: Host is an IP address
-            if (isIpAddress(host)) {
+            boolean ipAddress = isIpAddress(host);
+            if (ipAddress) {
                 score += 3;
                 reasons.add("Uses an IP address as host (+3)");
             }
 
             // Rule 3: URL contains @
-            if (url.contains("@")) {
+            if (trimmedUrl.contains("@")) {
                 score += 3;
                 reasons.add("Contains @ symbol (+3)");
             }
 
             // Rule 4: Multiple subdomains (subdomain misdirection)
-            String[] labels = host.split("\\.");
-
-            if (!isIpAddress(host) && labels.length >= 4) {
+            if (!ipAddress && DOT_SPLIT_PATTERN.split(host).length >= 4) {
                 score += 2;
                 reasons.add("Contains multiple subdomains (+2)");
             }
@@ -82,13 +90,9 @@ public final class UrlRules {
             }
 
             // Rule 5: Suspicious words
-            String lowerUrl = url.toLowerCase(Locale.ROOT);
+            String lowerUrl = trimmedUrl.toLowerCase(Locale.ROOT);
 
-            String[] suspiciousWords = {
-                    "login", "verify", "secure", "update", "account"
-            };
-
-            for (String word : suspiciousWords) {
+            for (String word : SUSPICIOUS_WORDS) {
                 if (lowerUrl.contains(word)) {
                     score += 2;
                     reasons.add("Contains suspicious word: " + word + " (+2)");
@@ -103,7 +107,7 @@ public final class UrlRules {
             }
 
             // Rule 7: URL longer than 75 characters
-            if (url.length() > 75) {
+            if (trimmedUrl.length() > 75) {
                 score += 1;
                 reasons.add("URL is longer than 75 characters (+1)");
             }
@@ -117,14 +121,14 @@ public final class UrlRules {
             return new RuleOutcome(score, reasons);
 
         } catch (URISyntaxException e) {
-            throw new AnalysisException("Malformed URL");
+            throw new AnalysisException("Malformed URL", e);
         }
     }
 
     private static boolean isIpAddress(String host) {
 
-        if (host.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
-            String[] parts = host.split("\\.");
+        if (IPV4_PATTERN.matcher(host).matches()) {
+            String[] parts = DOT_SPLIT_PATTERN.split(host);
 
             for (String part : parts) {
                 int number = Integer.parseInt(part);

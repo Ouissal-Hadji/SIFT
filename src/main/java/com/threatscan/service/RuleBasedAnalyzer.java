@@ -25,6 +25,9 @@ public final class RuleBasedAnalyzer implements ThreatAnalyzer {
 
         // Analyze MESSAGE
         else if (item.getType() == InputType.MESSAGE) {
+            if (item.getContent() == null || item.getContent().isBlank()) {
+                throw new AnalysisException("Message is empty");
+            }
             outcome = MessageRules.evaluate(item.getContent());
         }
 

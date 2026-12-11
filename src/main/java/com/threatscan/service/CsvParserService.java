@@ -27,14 +27,13 @@ public class CsvParserService {
 
         List<ThreatItem> items = new ArrayList<>();
         List<String> errors = new ArrayList<>();
-        List<ScanResult> invalidResults = new ArrayList<>();
+        List<PendingInvalid> pendingInvalids = new ArrayList<>();
+        int nextValidId = 1;
 
         try (BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
             String line;
             int lineNo = 0;
             boolean headerSeen = false;
-            int nextValidId = 1;
-            int nextInvalidId = 10000;
             char delimiter = ',';
             int typeCol = -1;
             int contentCol = -1;
@@ -79,7 +78,7 @@ public class CsvParserService {
                 String content;
 
                 if (headerCellCount == 2 && typeCol == 0 && contentCol == 1) {
-                    int sep = line.indexOf(delimiter);
+                    int sep = findDelimiterOutsideQuotes(line, delimiter);
                     if (sep < 0) {
                         errors.add("Line " + lineNo + ": expected 2 columns (type,content).");
                         continue;
@@ -114,8 +113,7 @@ public class CsvParserService {
                 } catch (InvalidInputException e) {
                     String msg = e.getMessage();
                     errors.add("Line " + lineNo + ": " + msg);
-                    ThreatItem invalidItem = new ThreatItem(nextInvalidId++, type, content);
-                    invalidResults.add(ScanResult.notVerified(invalidItem, msg));
+                    pendingInvalids.add(new PendingInvalid(type, content, msg));
                     continue;
                 }
 
@@ -129,7 +127,29 @@ public class CsvParserService {
             throw new CsvFormatException("Could not read file: " + e.getMessage(), e);
         }
 
+        List<ScanResult> invalidResults = new ArrayList<>(pendingInvalids.size());
+        int nextInvalidId = nextValidId;
+        for (PendingInvalid pending : pendingInvalids) {
+            ThreatItem invalidItem = new ThreatItem(nextInvalidId++, pending.type(), pending.content());
+            invalidResults.add(ScanResult.failed(invalidItem, pending.reason()));
+        }
+
         return new ParseResult(items, errors, invalidResults);
+    }
+
+    private record PendingInvalid(InputType type, String content, String reason) {}
+
+    private static int findDelimiterOutsideQuotes(String line, char delimiter) {
+        boolean inQuotes = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                inQuotes = !inQuotes;
+            } else if (c == delimiter && !inQuotes) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static List<String> parseLine(String line, char delimiter) {

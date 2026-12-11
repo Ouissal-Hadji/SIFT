@@ -12,9 +12,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.util.HashSet;
+import java.util.Set;
+
+import com.threatscan.exception.AnalysisException;
 import com.threatscan.exception.CsvFormatException;
 import com.threatscan.model.InputType;
 import com.threatscan.model.ParseResult;
+import com.threatscan.model.ScanOutcome;
+import com.threatscan.model.ScanResult;
+import com.threatscan.model.ThreatItem;
 import com.threatscan.service.CsvParserService;
 
 class CsvParserServiceTest {
@@ -125,6 +132,54 @@ class CsvParserServiceTest {
         ParseResult r = parser.parse(f.toFile());
         assertEquals(2, r.getItems().size());
         assertTrue(r.getErrors().isEmpty());
+    }
+
+    @Test
+    void overTenThousandValidRowsDoNotCollideWithInvalidIds(@TempDir Path dir) throws Exception {
+        Path f = dir.resolve("large_mixed.csv");
+        StringBuilder sb = new StringBuilder("type,content\n");
+        for (int i = 0; i < 10_050; i++) {
+            sb.append("URL,https://example").append(i).append(".com\n");
+        }
+        sb.append("URL,ht!tp://invalid.example\n");
+        sb.append("MESSAGE,\n");
+        Files.writeString(f, sb.toString(), StandardCharsets.UTF_8);
+
+        ParseResult r = parser.parse(f.toFile());
+        assertEquals(10_050, r.getItems().size());
+        assertEquals(2, r.getInvalidResults().size());
+
+        Set<Integer> seenIds = new HashSet<>();
+        for (ThreatItem item : r.getItems()) {
+            assertTrue(seenIds.add(item.getId()), "Duplicate valid item ID: " + item.getId());
+        }
+        for (ScanResult invalid : r.getInvalidResults()) {
+            assertEquals(ScanOutcome.FAILED, invalid.getOutcome());
+            assertTrue(seenIds.add(invalid.getItem().getId()),
+                    "Invalid item ID collided with valid item ID: " + invalid.getItem().getId());
+        }
+    }
+
+    @Test
+    void quotedFirstColumnInTwoColumnCsvRespectsQuotes(@TempDir Path dir) throws Exception {
+        Path f = dir.resolve("quoted_first_col.csv");
+        String content = "type,content\n"
+                + "\"URL\",https://example.com\n"
+                + "\"TYPE,EXTRA\",https://ignored.com\n"
+                + "MESSAGE,Hello, unquoted comma message\n";
+        Files.writeString(f, content, StandardCharsets.UTF_8);
+
+        ParseResult r = parser.parse(f.toFile());
+        assertEquals(2, r.getItems().size());
+        assertEquals(1, r.getErrors().size());
+        assertEquals("https://example.com", r.getItems().get(0).getContent());
+        assertEquals("Hello, unquoted comma message", r.getItems().get(1).getContent());
+        assertTrue(r.getErrors().get(0).contains("TYPE,EXTRA"));
+
+        IllegalStateException cause = new IllegalStateException("root");
+        AnalysisException ex = new AnalysisException("wrapped", cause);
+        assertEquals("wrapped", ex.getMessage());
+        assertEquals(cause, ex.getCause());
     }
 }
     

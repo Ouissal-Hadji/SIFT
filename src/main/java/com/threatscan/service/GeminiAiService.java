@@ -39,6 +39,7 @@ public class GeminiAiService {
     private static final Pattern EXPLANATION_PATTERN =
             Pattern.compile("(?i)EXPLANATION\\s*:\\s*([^\\r\\n]+(?:\\r?\\n(?!ASSESSMENT)[^\\r\\n]+)*)");
 
+    private static final Object KEY_PERSIST_LOCK = new Object();
     private static GeminiAiService instance;
 
     private volatile HttpClient httpClient;
@@ -72,7 +73,7 @@ public class GeminiAiService {
                         httpClient = HttpClient.newBuilder()
                                 .connectTimeout(Duration.ofSeconds(10))
                                 .build();
-                    } catch (Throwable t) {
+                    } catch (RuntimeException t) {
                         LOG.log(Level.FINE, "Could not create HttpClient: " + t.getMessage());
                         return null;
                     }
@@ -92,8 +93,11 @@ public class GeminiAiService {
     }
 
     public void setApiKey(String key) {
-        this.apiKey = (key != null) ? key.trim() : "";
-        persistKey(this.apiKey);
+        String normalized = (key != null) ? key.trim() : "";
+        synchronized (KEY_PERSIST_LOCK) {
+            this.apiKey = normalized;
+            persistKey(normalized);
+        }
     }
 
     /**
@@ -139,7 +143,7 @@ public class GeminiAiService {
         } catch (IOException e) {
             LOG.log(Level.FINE, "Gemini request failed (offline or network error): " + e.getMessage());
             return null;
-        } catch (Throwable t) {
+        } catch (RuntimeException t) {
             LOG.log(Level.FINE, "Unexpected error in Gemini assessment: " + t.getMessage());
             return null;
         }
@@ -203,7 +207,7 @@ public class GeminiAiService {
         } catch (IOException e) {
             LOG.log(Level.FINE, "Gemini request failed (offline or network error): " + e.getMessage());
             return null;
-        } catch (Throwable t) {
+        } catch (RuntimeException t) {
             LOG.log(Level.FINE, "Unexpected error in Gemini detailed explanation: " + t.getMessage());
             return null;
         }
@@ -380,28 +384,30 @@ public class GeminiAiService {
                     }
                 }
             }
-        } catch (Throwable ignored) {}
+        } catch (IOException | RuntimeException ignored) {}
         return null;
     }
 
     private static void persistKey(String key) {
-        try {
-            Path envPath = Path.of(".env");
-            Files.writeString(envPath, "GEMINI_API_KEY=" + key + System.lineSeparator(), StandardCharsets.UTF_8);
-        } catch (Throwable ignored) {}
-        try {
-            Path parentEnv = Path.of("../.env");
-            if (Files.isRegularFile(parentEnv) || Files.isDirectory(Path.of(".."))) {
-                Files.writeString(parentEnv, "GEMINI_API_KEY=" + key + System.lineSeparator(), StandardCharsets.UTF_8);
-            }
-        } catch (Throwable ignored) {}
-        try {
-            String userHome = System.getProperty("user.home");
-            if (userHome != null) {
-                Path homePath = Path.of(userHome, ".threatscan_gemini_key");
-                Files.writeString(homePath, "GEMINI_API_KEY=" + key + System.lineSeparator(), StandardCharsets.UTF_8);
-            }
-        } catch (Throwable ignored) {}
+        synchronized (KEY_PERSIST_LOCK) {
+            try {
+                Path envPath = Path.of(".env");
+                Files.writeString(envPath, "GEMINI_API_KEY=" + key + System.lineSeparator(), StandardCharsets.UTF_8);
+            } catch (IOException | RuntimeException ignored) {}
+            try {
+                Path parentEnv = Path.of("../.env");
+                if (Files.isRegularFile(parentEnv) || Files.isDirectory(Path.of(".."))) {
+                    Files.writeString(parentEnv, "GEMINI_API_KEY=" + key + System.lineSeparator(), StandardCharsets.UTF_8);
+                }
+            } catch (IOException | RuntimeException ignored) {}
+            try {
+                String userHome = System.getProperty("user.home");
+                if (userHome != null) {
+                    Path homePath = Path.of(userHome, ".threatscan_gemini_key");
+                    Files.writeString(homePath, "GEMINI_API_KEY=" + key + System.lineSeparator(), StandardCharsets.UTF_8);
+                }
+            } catch (IOException | RuntimeException ignored) {}
+        }
     }
 
     static String jsonEscape(String text) {

@@ -1,33 +1,40 @@
 package com.threatscan;
 
 import com.threatscan.ui.MainView;
+import com.threatscan.ui.SiftAssets;
 import javafx.application.Application;
 import javafx.scene.Scene;
+import javafx.scene.image.Image;
 import javafx.stage.Stage;
 
 import java.net.URL;
 
+/**
+ * Desktop entry point for SIFT (Scan. Understand. Stay Safe.).
+ */
 public class MainApp extends Application {
 
     private MainView mainView;
 
     @Override
     public void start(Stage stage) {
-
         mainView = new MainView();
 
-        Scene scene = new Scene(mainView, 1180, 820);
+        Scene scene = new Scene(mainView, 1280, 820);
 
         URL css = getClass().getResource("/styles.css");
-
         if (css != null) {
             scene.getStylesheets().add(css.toExternalForm());
         }
 
-        stage.setTitle("ThreatScan - Security Dashboard");
-        stage.setMinWidth(900);
-        stage.setMinHeight(650);
+        Image appIcon = SiftAssets.getIconImage();
+        if (appIcon != null) {
+            stage.getIcons().add(appIcon);
+        }
 
+        stage.setTitle("SIFT - Smart Threat Analyzer");
+        stage.setMinWidth(960);
+        stage.setMinHeight(680);
         stage.setScene(scene);
 
         stage.setOnCloseRequest(event -> {
@@ -37,6 +44,13 @@ public class MainApp extends Application {
         });
 
         stage.show();
+    }
+
+    @Override
+    public void stop() {
+        if (mainView != null) {
+            mainView.shutdown();
+        }
     }
 
     public static void main(String[] args) {

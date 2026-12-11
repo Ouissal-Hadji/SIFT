@@ -33,8 +33,15 @@ public final class HybridThreatAnalyzer implements ThreatAnalyzer {
 
     @Override
     public ScanResult analyze(ThreatItem item) throws AnalysisException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new AnalysisException("Cancelled");
+        }
+
         // 1. Primary assessment (deterministic rules)
         ScanResult ruleResult = primaryAnalyzer.analyze(item);
+        if (Thread.currentThread().isInterrupted()) {
+            throw new AnalysisException("Cancelled");
+        }
         if (ruleResult == null || ruleResult.getRisk() == RiskLevel.NOT_VERIFIED) {
             return ruleResult;
         }
@@ -51,6 +58,10 @@ public final class HybridThreatAnalyzer implements ThreatAnalyzer {
                     ruleResult.getScore(),
                     ruleResult.getRisk()
             );
+
+            if (Thread.currentThread().isInterrupted()) {
+                throw new AnalysisException("Cancelled");
+            }
 
             if (ai != null && ai.explanation() != null && !ai.explanation().isBlank()) {
                 List<String> enrichedReasons = new ArrayList<>(ruleResult.getReasons());
@@ -70,8 +81,11 @@ public final class HybridThreatAnalyzer implements ThreatAnalyzer {
                         enrichedReasons
                 );
             }
-        } catch (Throwable t) {
-            LOG.log(Level.FINE, "Gemini secondary assessment unavailable: " + t.getMessage());
+        } catch (RuntimeException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new AnalysisException("Cancelled", e);
+            }
+            LOG.log(Level.FINE, "Gemini secondary assessment unavailable: " + e.getMessage());
         }
 
         return ruleResult;

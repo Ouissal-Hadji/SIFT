@@ -1,858 +1,639 @@
 package com.threatscan.ui;
 
 import com.threatscan.controller.AnalysisController;
-
-import com.threatscan.model.RiskLevel;
+import com.threatscan.model.BatchSummary;
 import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
-
-import com.threatscan.service.GeminiAiService;
 import com.threatscan.service.ProgressListener;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
+import com.threatscan.service.ScanHistoryService;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
-
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-
+import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.control.ScrollPane;
-
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.util.Duration;
 
 import java.io.File;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-public class MainView extends BorderPane
-        implements ProgressListener {
+/**
+ * Root desktop application shell for SIFT.
+ * Hosts the branded sidebar navigation, the seven functional views, the shared
+ * live results
+ * workspace, the persistent progress/cancel footer, and coalesced JavaFX
+ * updates bound to
+ * {@link AnalysisController}.
+ */
+public class MainView extends BorderPane implements ProgressListener {
 
-    private final InputPanel inputPanel;
+    public enum NavSection {
+        HOME,
+        ANALYZE,
+        CSV_SCAN,
+        LIVE_RESULTS,
+        HISTORY,
+        SETTINGS,
+        ABOUT
+    }
 
-    private final ResultsTableView resultsTable;
-
-    private final ProgressPanel progressPanel;
+    private static final int COALESCE_THRESHOLD = 20;
 
     private final AnalysisController controller;
+    private final AtomicBoolean shutdownDone = new AtomicBoolean(false);
 
-    private final Label totalValue = new Label("0");
+    // Sidebar navigation
+    private final Map<NavSection, Button> navButtons = new EnumMap<>(NavSection.class);
+    private final Region sidebarStatusDot = new Region();
+    private final Label sidebarStatusLabel = new Label("Ready to analyze");
 
-    private final Label lowValue = new Label("0");
+    // Shared live components
+    private final InputPanel inputPanel = new InputPanel();
+    private final ResultsTableView liveResultsTable = new ResultsTableView();
+    private final ScanDetailsPane liveDetailsPane;
+    private final HBox liveWorkspacePane;
+    private final ProgressPanel progressPanel = new ProgressPanel();
 
-    private final Label attentionValue = new Label("0");
+    // Seven workspace views
+    private final StackPane contentHost = new StackPane();
+    private final HomeView homeView;
+    private final AnalyzeView analyzeView;
+    private final CsvScanView csvScanView;
+    private final LiveResultsView liveResultsView;
+    private final HistoryView historyView;
+    private final SettingsView settingsView;
+    private final AboutView aboutView;
 
-    private final Label processingValue = new Label("0");
+    // Coalesced UI refresh state for high-throughput CSV batches
+    private final Timeline uiCoalescer;
+    private boolean statsDirty;
+    private boolean isRunning;
+    private boolean isCancelling;
+    private int latestDone;
+    private int latestTotal;
+    private String latestStatusText = "Ready to analyze.";
 
-    private final VBox detailContent = new VBox(10);
-
-    private ThreatItem currentSelectedItem;
-    private final Map<Integer, GeminiAiService.DetailedAiResponse> aiDetailsCache = new HashMap<>();
-    private final Set<Integer> aiPending = new HashSet<>();
+    private NavSection activeSection = NavSection.HOME;
 
     public MainView() {
+        getStyleClass().add("app-shell");
 
-        getStyleClass().add("app-background");
+        this.controller = new AnalysisController(this);
 
-        inputPanel = new InputPanel();
+        this.liveDetailsPane = new ScanDetailsPane(
+                controller::isAiConfigured,
+                controller::explainWithAi,
+                () -> navigateTo(NavSection.SETTINGS));
+        this.liveDetailsPane.setMinWidth(248);
+        this.liveDetailsPane.setPrefWidth(310);
+        this.liveDetailsPane.setMaxWidth(360);
 
-        resultsTable = new ResultsTableView();
+        this.liveResultsTable.setHeaderTitle("Live Scan Results");
+        this.liveResultsTable.setMinWidth(0);
+        HBox.setHgrow(liveResultsTable, Priority.ALWAYS);
 
-        progressPanel = new ProgressPanel();
+        this.liveResultsTable.setOnItemSelected(item -> {
+            if (item == null) {
+                liveDetailsPane.showEmptyState();
+            } else {
+                liveDetailsPane.showItem(item, liveResultsTable.getResultFor(item));
+            }
+        });
 
-        controller = new AnalysisController(this);
+        this.liveWorkspacePane = new HBox(14, liveResultsTable, liveDetailsPane);
 
-        setTop(createHeader());
+        this.homeView = new HomeView(
+                () -> openAnalyze(InputPanel.Mode.URL),
+                () -> openAnalyze(InputPanel.Mode.URL),
+                () -> openAnalyze(InputPanel.Mode.MESSAGE),
+                () -> navigateTo(NavSection.CSV_SCAN),
+                () -> navigateTo(NavSection.LIVE_RESULTS),
+                () -> navigateTo(NavSection.HISTORY),
+                this::inspectHistoryBatch);
 
-        setCenter(createMainContent());
+        this.analyzeView = new AnalyzeView(
+                inputPanel,
+                controller::isAiConfigured,
+                controller::explainWithAi,
+                () -> navigateTo(NavSection.LIVE_RESULTS),
+                () -> navigateTo(NavSection.HISTORY),
+                this::inspectHistoryBatch,
+                () -> navigateTo(NavSection.SETTINGS));
 
+        this.csvScanView = new CsvScanView(
+                this::startCsvAnalysis,
+                this::requestCancel);
+
+        this.liveResultsView = new LiveResultsView(
+                this::requestCancel,
+                liveResultsTable::setFilter,
+                () -> navigateTo(NavSection.ANALYZE));
+
+        this.historyView = new HistoryView(
+                controller.getHistoryService(),
+                controller::isAiConfigured,
+                controller::explainWithAi,
+                () -> navigateTo(NavSection.ANALYZE),
+                () -> navigateTo(NavSection.SETTINGS));
+
+        this.settingsView = new SettingsView(controller, this::handleAiConfigChanged);
+        this.aboutView = new AboutView();
+
+        this.uiCoalescer = new Timeline(new KeyFrame(Duration.millis(60), e -> {
+            if (statsDirty) {
+                flushLiveMetrics();
+            }
+        }));
+        this.uiCoalescer.setCycleCount(Timeline.INDEFINITE);
+
+        connectInputActions();
+
+        setLeft(buildSidebar());
+        setCenter(contentHost);
         setBottom(progressPanel);
 
-        connectActions();
-
-        resultsTable.setOnItemSelected(
-                this::showDetails
-        );
-
-        updateStats();
-
-        showEmptyDetails();
+        refreshSessionViews();
+        flushLiveMetrics();
+        navigateTo(NavSection.HOME);
     }
 
-    
+    private VBox buildSidebar() {
+        VBox sidebar = new VBox(6);
+        sidebar.getStyleClass().add("sidebar");
+        sidebar.setMinWidth(196);
+        sidebar.setPrefWidth(212);
+        sidebar.setMaxWidth(222);
 
-    private VBox createHeader() {
+        // Centered brand lockup using the approved SIFT icon mark
+        VBox brandBox = new VBox(3);
+        brandBox.getStyleClass().add("sidebar-brand");
 
-        VBox header = new VBox(4);
+        ImageView iconMark = SiftAssets.createIconView(60);
+        Label wordmark = new Label("SIFT");
+        wordmark.getStyleClass().add("sidebar-wordmark");
+        Label tagline = new Label("Scan. Understand. Stay Safe.");
+        tagline.getStyleClass().add("sidebar-tagline");
+        brandBox.getChildren().addAll(iconMark, wordmark, tagline);
 
-        header.getStyleClass().add("header");
+        Button homeBtn = createNavButton(NavSection.HOME, "Home", SiftIcons.home(17));
+        Button analyzeBtn = createNavButton(NavSection.ANALYZE, "Analyze", SiftIcons.analyze(17));
+        Button csvBtn = createNavButton(NavSection.CSV_SCAN, "CSV Scan", SiftIcons.csv(17));
+        Button liveBtn = createNavButton(NavSection.LIVE_RESULTS, "Live Results", SiftIcons.live(17));
+        Button historyBtn = createNavButton(NavSection.HISTORY, "History", SiftIcons.history(17));
 
-        header.setPadding(
-                new Insets(22, 28, 18, 28)
-        );
+        Region divider = new Region();
+        divider.getStyleClass().add("sidebar-divider");
+        VBox.setMargin(divider, new javafx.geometry.Insets(8, 6, 8, 6));
 
-        HBox titleLine = new HBox(12);
+        Button settingsBtn = createNavButton(NavSection.SETTINGS, "Settings", SiftIcons.settings(17));
+        Button aboutBtn = createNavButton(NavSection.ABOUT, "About", SiftIcons.about(17));
 
-        titleLine.setAlignment(
-                Pos.CENTER_LEFT
-        );
+        Region spacer = new Region();
+        VBox.setVgrow(spacer, Priority.ALWAYS);
 
-        Label logo = new Label("✓");
+        // Friendly capsule bottom status indicator
+        sidebarStatusDot.getStyleClass().add("status-dot-ready");
+        sidebarStatusLabel.getStyleClass().add("sidebar-status-text");
+        HBox statusPill = new HBox(9, sidebarStatusDot, sidebarStatusLabel);
+        statusPill.getStyleClass().add("sidebar-status-pill");
+        statusPill.setAlignment(Pos.CENTER_LEFT);
 
-        logo.getStyleClass().add("logo-mark");
-
-        VBox brandText = new VBox(3);
-
-        Label title = new Label("ThreatScan");
-
-        title.getStyleClass().add("app-title");
-
-        Label tagline = new Label(
-                "Simple, clear protection against suspicious links and messages"
-        );
-
-        tagline.getStyleClass().add("tagline");
-
-        brandText.getChildren().addAll(
-                title,
-                tagline
-        );
-
-        HBox spacer = new HBox();
-
-        HBox.setHgrow(
+        sidebar.getChildren().addAll(
+                brandBox,
+                homeBtn,
+                analyzeBtn,
+                csvBtn,
+                liveBtn,
+                historyBtn,
+                divider,
+                settingsBtn,
+                aboutBtn,
                 spacer,
-                Priority.ALWAYS
-        );
-
-        HBox rightSection = new HBox(16);
-        rightSection.setAlignment(Pos.CENTER_RIGHT);
-
-        Label aiStatus = new Label(
-                GeminiAiService.getInstance().isConfigured()
-                        ? "●  Gemini AI ready"
-                        : "○  Gemini AI idle"
-        );
-        aiStatus.getStyleClass().add("header-status");
-
-        Label live = new Label(
-                "●  Security scanner"
-        );
-        live.getStyleClass().add("header-status");
-
-        rightSection.getChildren().addAll(aiStatus, live);
-
-        titleLine.getChildren().addAll(
-                logo,
-                brandText,
-                spacer,
-                rightSection
-        );
-
-        header.getChildren().add(titleLine);
-
-        return header;
+                statusPill);
+        return sidebar;
     }
 
-    private ScrollPane createMainContent() {
-
-        VBox content = new VBox(17);
-
-        content.setPadding(
-                new Insets(20, 28, 20, 28)
-        );
-
-        Label pageTitle = new Label(
-                "Security overview"
-        );
-
-        pageTitle.getStyleClass().add("page-title");
-
-        Label intro = new Label(
-                "Review scan results and understand why an item may be risky."
-        );
-
-        intro.getStyleClass().add("intro");
-
-        HBox stats = createStats();
-
-        HBox resultsArea = new HBox(16);
-
-        resultsArea.getStyleClass().add("results-layout");
-
-        resultsArea.getChildren().addAll(
-                resultsTable,
-                createDetailsPanel()
-        );
-
-        HBox.setHgrow(
-                resultsTable,
-                Priority.ALWAYS
-        );
-
-        resultsTable.setMinWidth(540);
-
-        resultsTable.setPrefHeight(340);
-
-        content.getChildren().addAll(
-                pageTitle,
-                intro,
-                stats,
-                inputPanel,
-                resultsArea
-        );
-
-        ScrollPane scroll = new ScrollPane(content);
-
-        scroll.setFitToWidth(true);
-
-        scroll.getStyleClass().add("main-scroll");
-
-        return scroll;
+    private Button createNavButton(NavSection section, String label, Node icon) {
+        Button btn = new Button(label);
+        btn.setGraphic(icon);
+        btn.getStyleClass().add("nav-button");
+        btn.setMaxWidth(Double.MAX_VALUE);
+        btn.setOnAction(e -> navigateTo(section));
+        navButtons.put(section, btn);
+        return btn;
     }
 
-    
-
-    private HBox createStats() {
-
-        HBox stats = new HBox(12);
-
-        VBox totalCard = createStatCard(
-                "Items scanned",
-                totalValue,
-                "⌕",
-                "stat-blue"
-        );
-        totalCard.setOnMouseClicked(e -> resultsTable.setFilter("All items"));
-
-        VBox lowCard = createStatCard(
-                "Low risk",
-                lowValue,
-                "✓",
-                "stat-green"
-        );
-        lowCard.setOnMouseClicked(e -> resultsTable.setFilter("Low risk"));
-
-        VBox attentionCard = createStatCard(
-                "Need attention",
-                attentionValue,
-                "!",
-                "stat-amber"
-        );
-        attentionCard.setOnMouseClicked(e -> resultsTable.setFilter("Need attention"));
-
-        VBox processingCard = createStatCard(
-                "Still processing",
-                processingValue,
-                "◷",
-                "stat-blue"
-        );
-        processingCard.setOnMouseClicked(e -> resultsTable.setFilter("All items"));
-
-        stats.getChildren().addAll(
-                totalCard,
-                lowCard,
-                attentionCard,
-                processingCard
-        );
-
-        return stats;
-    }
-
-    private VBox createStatCard(
-            String title,
-            Label value,
-            String symbol,
-            String colorClass
-    ) {
-
-        VBox card = new VBox(5);
-
-        card.getStyleClass().addAll(
-                "stat-card",
-                colorClass
-        );
-
-        HBox row = new HBox(10);
-
-        row.setAlignment(
-                Pos.CENTER_LEFT
-        );
-
-        Label icon = new Label(symbol);
-
-        icon.getStyleClass().add("stat-icon");
-
-        VBox text = new VBox(3);
-
-        Label caption = new Label(title);
-
-        caption.getStyleClass().add("stat-label");
-
-        value.getStyleClass().add("stat-value");
-
-        text.getChildren().addAll(
-                caption,
-                value
-        );
-
-        row.getChildren().addAll(
-                icon,
-                text
-        );
-
-        card.getChildren().add(row);
-
-        HBox.setHgrow(
-                card,
-                Priority.ALWAYS
-        );
-
-        card.setMaxWidth(Double.MAX_VALUE);
-
-        return card;
-    }
-
-    
-
-    private VBox createDetailsPanel() {
-
-        VBox panel = new VBox(12);
-
-        panel.getStyleClass().add("panel");
-
-        panel.setPadding(new Insets(18));
-
-        panel.setMinWidth(265);
-
-        panel.setPrefWidth(300);
-
-        panel.setMaxWidth(340);
-
-        HBox heading = new HBox();
-
-        Label title = new Label("Scan details");
-
-        title.getStyleClass().add("panel-title");
-
-        Label selected = new Label("Selected result");
-
-        selected.getStyleClass().add("hint");
-
-        HBox.setHgrow(
-                title,
-                Priority.ALWAYS
-        );
-
-        heading.getChildren().addAll(
-                title,
-                selected
-        );
-
-        detailContent.getStyleClass().add("detail-content");
-
-        panel.getChildren().addAll(
-                heading,
-                detailContent
-        );
-
-        return panel;
-    }
-
-    
-
-    private void connectActions() {
-
+    private void connectInputActions() {
         inputPanel.setOnAnalyze((text, type) -> {
-
-            progressPanel.setStatusText(
-                    "Preparing analysis..."
-            );
-
-            controller.analyzeSingle(
-                    text,
-                    type
-            );
+            setBusyAcrossUi(true);
+            updateSidebarStatus("Analyzing...", "status-dot-busy");
+            progressPanel.setRunning(true);
+            progressPanel.setIndeterminate("Starting analysis...");
+            controller.analyzeSingle(text, type);
         });
 
-        inputPanel.setOnBrowseCsv((File file) -> {
-
-            progressPanel.setStatusText(
-                    "Reading CSV file..."
-            );
-
-            controller.analyzeCsv(file);
-        });
+        inputPanel.setOnBrowseCsv(this::startCsvAnalysis);
 
         inputPanel.setOnClear(() -> {
-
-            progressPanel.setStatusText(
-                    "Input cleared."
-            );
+            if (!isRunning) {
+                progressPanel.setStatusText("Input cleared.");
+            }
         });
 
-        inputPanel.setOnCancel(() -> {
-
-            controller.cancel();
-
-            progressPanel.setStatusText(
-                    "Cancellation requested..."
-            );
-        });
+        inputPanel.setOnCancel(this::requestCancel);
+        progressPanel.setOnCancel(this::requestCancel);
     }
 
-    
+    private void startCsvAnalysis(File file) {
+        if (file == null) {
+            return;
+        }
+        inputPanel.setSelectedCsvFile(file);
+        csvScanView.setSelectedFile(file);
+        csvScanView.clearNotice();
+        setBusyAcrossUi(true);
+        updateSidebarStatus("Reading CSV...", "status-dot-busy");
+        progressPanel.setRunning(true);
+        progressPanel.setIndeterminate("Reading CSV file " + file.getName() + "...");
+        controller.analyzeCsv(file);
+    }
+
+    private void requestCancel() {
+        isCancelling = true;
+        inputPanel.setCancelling();
+        csvScanView.setCancelling();
+        progressPanel.setCancelling();
+        liveResultsView.setStatusBanner("Cancellation requested. Stopping pending items...", true, true);
+        updateSidebarStatus("Cancelling...", "status-dot-cancelling");
+        controller.cancel();
+    }
+
+    public void openAnalyze(InputPanel.Mode mode) {
+        analyzeView.setMode(mode);
+        navigateTo(NavSection.ANALYZE);
+    }
+
+    public void navigateTo(NavSection section) {
+        if (section == null) {
+            return;
+        }
+        this.activeSection = section;
+
+        for (Map.Entry<NavSection, Button> entry : navButtons.entrySet()) {
+            Button btn = entry.getValue();
+            btn.getStyleClass().remove("nav-button-active");
+            if (entry.getKey() == section) {
+                btn.getStyleClass().add("nav-button-active");
+            }
+        }
+
+        Node target = switch (section) {
+            case HOME -> {
+                refreshSessionViews();
+                yield homeView;
+            }
+            case ANALYZE -> {
+                analyzeView.refreshRecentScans(controller.getHistoryService().getHistory());
+                yield analyzeView;
+            }
+            case CSV_SCAN -> {
+                attachSharedWorkspaceTo(csvScanView);
+                yield csvScanView;
+            }
+            case LIVE_RESULTS -> {
+                attachSharedWorkspaceTo(liveResultsView);
+                flushLiveMetrics();
+                yield liveResultsView;
+            }
+            case HISTORY -> {
+                historyView.refresh();
+                yield historyView;
+            }
+            case SETTINGS -> {
+                settingsView.refresh();
+                yield settingsView;
+            }
+            case ABOUT -> aboutView;
+        };
+
+        contentHost.getChildren().setAll(target);
+    }
+
+    private void inspectHistoryBatch(BatchSummary summary) {
+        navigateTo(NavSection.HISTORY);
+        historyView.selectBatch(summary);
+    }
+
+    private void attachSharedWorkspaceTo(Node destinationView) {
+        Parent currentParent = liveWorkspacePane.getParent();
+        if (currentParent instanceof Pane pane) {
+            pane.getChildren().remove(liveWorkspacePane);
+        }
+        if (destinationView == csvScanView) {
+            liveResultsTable.setHeaderTitle("CSV Batch Results");
+            csvScanView.attachWorkspace(liveWorkspacePane);
+        } else if (destinationView == liveResultsView) {
+            liveResultsTable.setHeaderTitle("Live Scan Results");
+            liveResultsView.attachWorkspace(liveWorkspacePane);
+        }
+    }
+
+    private void handleAiConfigChanged() {
+        liveDetailsPane.refresh();
+        analyzeView.refreshAiState();
+        historyView.refreshAiState();
+        refreshSessionViews();
+    }
+
+    private void refreshSessionViews() {
+        ScanHistoryService history = controller.getHistoryService();
+        ScanHistoryService.HistoryStats stats = history.getStats();
+        List<BatchSummary> snapshots = history.getHistory();
+
+        homeView.refresh(
+                stats,
+                snapshots,
+                controller.isAiConfigured(),
+                controller.getConfig().workerCount());
+        analyzeView.refreshRecentScans(snapshots);
+        if (activeSection == NavSection.HISTORY) {
+            historyView.refresh();
+        }
+    }
+
+    private void setBusyAcrossUi(boolean busy) {
+        inputPanel.setBusy(busy);
+        csvScanView.setBusy(busy);
+    }
+
+    private void updateSidebarStatus(String text, String dotStyleClass) {
+        sidebarStatusDot.getStyleClass().removeAll("status-dot-ready", "status-dot-busy", "status-dot-cancelling");
+        sidebarStatusDot.getStyleClass().add(dotStyleClass);
+        sidebarStatusLabel.setText(text);
+    }
+
+    private void flushLiveMetrics() {
+        statsDirty = false;
+        int total = liveResultsTable.getTotalCount();
+        int low = liveResultsTable.getLowRiskCount();
+        int medium = liveResultsTable.getMediumRiskCount();
+        int high = liveResultsTable.getHighRiskCount();
+        int notVerified = liveResultsTable.getNotVerifiedCount();
+        int processing = liveResultsTable.getProcessingCount();
+        int completed = liveResultsTable.getCompletedCount();
+        int failed = liveResultsTable.getFailedCount();
+        int cancelled = liveResultsTable.getCancelledCount();
+        int timedOut = liveResultsTable.getTimedOutCount();
+
+        liveResultsView.updateStats(total, low, medium, high, notVerified, processing, failed, cancelled, timedOut);
+        csvScanView.updateLiveSummary(total, completed, low, medium, high, notVerified, failed, cancelled, timedOut,
+                isRunning);
+
+        if (isRunning) {
+            progressPanel.setProgress(latestDone, latestTotal);
+            progressPanel.setStatusText(latestStatusText);
+            analyzeView.onProgress(latestDone, latestTotal);
+        }
+    }
+
+    // ----------------------------------------------------------------
+    // ProgressListener
 
     @Override
     public void onBatchStarted(List<ThreatItem> items) {
-
         runOnUi(() -> {
+            List<ThreatItem> safeItems = items == null ? List.of() : items;
+            isRunning = true;
+            isCancelling = false;
+            latestDone = 0;
+            latestTotal = safeItems.size();
+            latestStatusText = "Analyzing " + safeItems.size()
+                    + (safeItems.size() == 1 ? " item..." : " items...");
 
-            resultsTable.clear();
+            liveDetailsPane.beginNewBatch();
+            liveResultsTable.setPendingItems(safeItems);
+            analyzeView.onBatchStarted(safeItems);
 
-            for (ThreatItem item : items) {
+            setBusyAcrossUi(true);
+            updateSidebarStatus("Analyzing...", "status-dot-busy");
+            progressPanel.setRunning(true);
+            progressPanel.setProgress(0, safeItems.size());
+            progressPanel.setStatusText(latestStatusText);
+            liveResultsView.setStatusBanner(latestStatusText, true, false);
 
-                resultsTable.addPending(item);
+            ThreatItem selected = liveResultsTable.getSelectedItem();
+            if (selected != null) {
+                liveDetailsPane.showItem(selected, liveResultsTable.getResultFor(selected));
+            } else {
+                liveDetailsPane.showEmptyState();
             }
 
-            progressPanel.setProgress(
-                    0,
-                    items.size()
-            );
-
-            progressPanel.setStatusText(
-                    "Analysis started..."
-            );
-
-            updateStats();
-
-            if (items.isEmpty()) {
-                showEmptyDetails();
+            if (safeItems.size() > COALESCE_THRESHOLD) {
+                uiCoalescer.playFromStart();
+            } else {
+                uiCoalescer.stop();
             }
+            flushLiveMetrics();
         });
     }
-
-    
 
     @Override
     public void onItemStarted(ThreatItem item) {
-
         runOnUi(() -> {
+            if (item == null) {
+                return;
+            }
+            liveResultsTable.markRunning(item);
+            latestStatusText = "Analyzing item #" + item.getId() + "...";
+            statsDirty = true;
 
-            resultsTable.markRunning(item);
-
-            progressPanel.setStatusText(
-                    "Analyzing item #" + item.getId() + "..."
-            );
-
-            updateStats();
-
-            showDetails(item);
+            if (latestTotal <= COALESCE_THRESHOLD) {
+                flushLiveMetrics();
+            }
         });
     }
-
-    
 
     @Override
     public void onItemCompleted(ScanResult result) {
-
         runOnUi(() -> {
+            if (result == null) {
+                return;
+            }
+            liveResultsTable.showResult(result);
+            analyzeView.onItemCompleted(result);
+            statsDirty = true;
 
-            resultsTable.showResult(result);
-
-            updateStats();
-
-            if (result != null
-                    && result.getItem() != null) {
-
-                showDetails(result.getItem());
+            if (latestTotal <= COALESCE_THRESHOLD) {
+                flushLiveMetrics();
             }
         });
     }
-
-    
 
     @Override
     public void onProgress(int done, int total) {
-
         runOnUi(() -> {
+            latestDone = done;
+            latestTotal = total;
+            latestStatusText = "Processed " + done + " of " + total + " items.";
+            statsDirty = true;
 
-            progressPanel.setProgress(
-                    done,
-                    total
-            );
-
-            progressPanel.setStatusText(
-                    "Processed " + done + " of " + total + " items."
-            );
-
-            updateStats();
+            if (total <= COALESCE_THRESHOLD) {
+                flushLiveMetrics();
+            }
         });
     }
 
-    
+    @Override
+    public void onBatchFinished(BatchSummary summary) {
+        runOnUi(() -> {
+            uiCoalescer.stop();
+            isRunning = false;
+            isCancelling = false;
+            setBusyAcrossUi(false);
+            updateSidebarStatus("Ready to analyze", "status-dot-ready");
+
+            flushLiveMetrics();
+            if (summary != null) {
+                csvScanView.showBatchSummary(summary);
+                latestDone = summary.totalItems();
+                latestTotal = summary.totalItems();
+            }
+
+            String message = formatCompletionMessage(summary);
+            boolean hasNotices = summary != null
+                    && (summary.batchCancelled() || summary.failedCount() > 0 || summary.timedOutCount() > 0);
+
+            progressPanel.setRunning(false);
+            if (summary != null && summary.totalItems() > 0) {
+                progressPanel.setProgress(summary.totalItems(), summary.totalItems());
+            } else {
+                progressPanel.setProgress(0, 0);
+            }
+            progressPanel.setStatusText(message);
+            liveResultsView.setStatusBanner(message, false, false);
+
+            if (hasNotices) {
+                inputPanel.showWarning(message);
+                csvScanView.showNotice(message, "notice-warning");
+            } else {
+                inputPanel.showSuccess(message);
+                csvScanView.showNotice(message, "notice-success");
+            }
+
+            analyzeView.onBatchFinished(summary);
+            refreshSessionViews();
+        });
+    }
 
     @Override
     public void onBatchFinished() {
-
         runOnUi(() -> {
-
-            progressPanel.setStatusText(
-                    "Analysis completed."
-            );
-
-            inputPanel.setBusy(false);
-
-            inputPanel.showMessage(
-                    "Scan finished. Review the results below."
-            );
-
-            updateStats();
+            uiCoalescer.stop();
+            isRunning = false;
+            isCancelling = false;
+            setBusyAcrossUi(false);
+            updateSidebarStatus("Ready to analyze", "status-dot-ready");
+            progressPanel.setRunning(false);
+            progressPanel.setStatusText("Analysis completed.");
+            liveResultsView.setStatusBanner("Analysis completed.", false, false);
+            flushLiveMetrics();
+            refreshSessionViews();
         });
     }
-
-    
 
     @Override
     public void onWarning(String message) {
-
         runOnUi(() -> {
-
-            inputPanel.showMessage(message);
-
-            progressPanel.setStatusText(
-                    "Warning: " + message
-            );
+            if (message == null || message.isBlank()) {
+                return;
+            }
+            inputPanel.showWarning(message);
+            csvScanView.showNotice(message, "notice-warning");
+            progressPanel.setStatusText("Warning: " + message);
         });
     }
-
-    
 
     @Override
     public void onError(String message) {
-
         runOnUi(() -> {
+            uiCoalescer.stop();
+            isRunning = false;
+            isCancelling = false;
+            setBusyAcrossUi(false);
+            updateSidebarStatus("Ready to analyze", "status-dot-ready");
+            progressPanel.setRunning(false);
+            progressPanel.setProgress(0, 0);
 
-            inputPanel.setBusy(false);
-
-            inputPanel.showMessage(
-                    "Error: " + message
-            );
-
-            progressPanel.setStatusText(
-                    "An error occurred."
-            );
+            String text = (message == null || message.isBlank()) ? "An unexpected error occurred." : message;
+            inputPanel.showError(text);
+            csvScanView.showNotice(text, "notice-error");
+            progressPanel.setStatusText("Error: " + text);
+            liveResultsView.setStatusBanner("Error: " + text, false, false);
+            analyzeView.onError(text);
         });
     }
 
-    
-
-    private void showDetails(ThreatItem item) {
-
-        if (item == null) {
-            currentSelectedItem = null;
-            showEmptyDetails();
-            return;
+    private static String formatCompletionMessage(BatchSummary summary) {
+        if (summary == null) {
+            return "Analysis finished.";
         }
-
-        currentSelectedItem = item;
-        ScanResult result =
-                resultsTable.getResultFor(item);
-
-        detailContent.getChildren().clear();
-
-        Label input = new Label(
-                item.getContent()
-        );
-
-        input.getStyleClass().add("detail-input");
-
-        input.setWrapText(true);
-
-        Label type = new Label(
-                "Type: " + item.getType().name()
-        );
-
-        type.getStyleClass().add("detail-copy");
-
-        detailContent.getChildren().addAll(
-                input,
-                type
-        );
-
-        if (result == null) {
-
-            Label waiting = new Label(
-                    "◌  Analysis in progress"
-            );
-
-            waiting.getStyleClass().add("detail-status");
-
-            Label message = new Label(
-                    "Please wait for the scan to finish before deciding whether this item is safe."
-            );
-
-            message.getStyleClass().add("detail-copy");
-
-            detailContent.getChildren().addAll(
-                    waiting,
-                    message
-            );
-
-            addSafetyTip();
-
-            return;
+        if (summary.totalItems() == 0 && summary.batchCancelled()) {
+            return "Scan cancelled before processing started.";
         }
-
-        RiskLevel risk = result.getRisk();
-
-        Label riskBadge = new Label(
-                risk == null
-                        ? "NOT VERIFIED"
-                        : risk.name().replace('_', ' ')
-        );
-
-        riskBadge.getStyleClass().add("risk-badge");
-
-        riskBadge.getStyleClass().add(
-                riskStyle(risk)
-        );
-
-        Label score = new Label(
-                risk == RiskLevel.NOT_VERIFIED
-                        ? "Risk score: N/A"
-                        : "Risk score: " + result.getScore()
-        );
-
-        score.getStyleClass().add("detail-copy");
-
-        Label reasonsTitle = new Label(
-                risk == RiskLevel.LOW
-                        ? "Analysis summary"
-                        : "Why was this result flagged?"
-        );
-
-        reasonsTitle.getStyleClass().add("detail-heading");
-
-        detailContent.getChildren().addAll(
-                riskBadge,
-                score,
-                reasonsTitle
-        );
-
-        List<String> reasons = result.getReasons();
-        List<String> ruleReasons = new ArrayList<>();
-
-        if (reasons != null) {
-            for (String r : reasons) {
-                if (r != null && !r.startsWith("AI Assessment") && !r.isBlank()) {
-                    ruleReasons.add(r);
-                }
+        if (summary.batchCancelled()) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Scan cancelled: ")
+                    .append(summary.completedCount()).append(" completed, ")
+                    .append(summary.cancelledCount()).append(" cancelled");
+            if (summary.failedCount() > 0) {
+                sb.append(", ").append(summary.failedCount()).append(" failed");
             }
-        }
-
-        if (!ruleReasons.isEmpty()) {
-            for (String reason : ruleReasons) {
-                Label reasonLabel = new Label(
-                        "•  " + reason
-                );
-                reasonLabel.getStyleClass().add("reason-item");
-                reasonLabel.setWrapText(true);
-                detailContent.getChildren().add(reasonLabel);
+            if (summary.timedOutCount() > 0) {
+                sb.append(", ").append(summary.timedOutCount()).append(" timed out");
             }
-        } else if (result.getMessage() != null
-                && !result.getMessage().isBlank()) {
-            Label message = new Label(
-                    result.getMessage()
-            );
-            message.getStyleClass().add("detail-copy");
-            message.setWrapText(true);
-            detailContent.getChildren().add(message);
-        } else {
-            Label noReasons = new Label(
-                    "No suspicious indicators were reported."
-            );
-            noReasons.getStyleClass().add("detail-copy");
-            detailContent.getChildren().add(noReasons);
+            sb.append(".");
+            return sb.toString();
         }
-
-        // On-demand Gemini AI threat analysis and solution
-        renderAiSection(item, result);
-
-        addSafetyTip();
-    }
-
-    private void renderAiSection(ThreatItem item, ScanResult result) {
-        if (!GeminiAiService.getInstance().isConfigured()) {
-            Label hint = new Label("AI analysis is optional. Set GEMINI_API_KEY in .env to enable on-demand threat explanations.");
-            hint.getStyleClass().add("hint");
-            hint.setWrapText(true);
-            detailContent.getChildren().add(hint);
-            return;
+        if (summary.failedCount() > 0 || summary.timedOutCount() > 0) {
+            return "Scan finished with unverified items: "
+                    + summary.completedCount() + " completed, "
+                    + summary.failedCount() + " failed, "
+                    + summary.timedOutCount() + " timed out.";
         }
-
-        int itemId = item.getId();
-        if (aiDetailsCache.containsKey(itemId)) {
-            GeminiAiService.DetailedAiResponse ai = aiDetailsCache.get(itemId);
-            VBox box = new VBox(8);
-            box.getStyleClass().add("ai-box");
-
-            Label problemHeader = new Label("AI threat explanation");
-            problemHeader.getStyleClass().add("ai-heading");
-
-            Label problemText = new Label(ai.problemDetails());
-            problemText.getStyleClass().add("ai-text");
-            problemText.setWrapText(true);
-
-            Label solutionHeader = new Label("Proposed solution");
-            solutionHeader.getStyleClass().add("ai-heading");
-
-            Label solutionText = new Label(ai.proposedSolution());
-            solutionText.getStyleClass().add("ai-text");
-            solutionText.setWrapText(true);
-
-            box.getChildren().addAll(problemHeader, problemText, solutionHeader, solutionText);
-            detailContent.getChildren().add(box);
-        } else if (aiPending.contains(itemId)) {
-            Label pendingLabel = new Label("◌  Analyzing threat with Gemini AI...");
-            pendingLabel.getStyleClass().add("detail-status");
-            detailContent.getChildren().add(pendingLabel);
-        } else {
-            Button explainBtn = new Button("Explain threat with AI");
-            explainBtn.getStyleClass().add("btn");
-            explainBtn.setOnAction(e -> {
-                aiPending.add(itemId);
-                showDetails(item);
-                controller.explainWithAi(item, result, resp -> {
-                    aiPending.remove(itemId);
-                    if (resp != null) {
-                        aiDetailsCache.put(itemId, resp);
-                    } else {
-                        aiDetailsCache.put(itemId, new GeminiAiService.DetailedAiResponse(
-                                "AI service unavailable. Please check internet connection or your API key in .env.",
-                                "Follow standard safety practices and verify this item through official channels."
-                        ));
-                    }
-                    if (currentSelectedItem != null && currentSelectedItem.getId() == itemId) {
-                        showDetails(item);
-                    }
-                });
-            });
-            detailContent.getChildren().add(explainBtn);
-        }
+        return "Scan complete: " + summary.totalItems()
+                + (summary.totalItems() == 1 ? " item" : " items")
+                + " analyzed in " + summary.durationMs() + " ms.";
     }
 
-    
-
-    private void showEmptyDetails() {
-
-        detailContent.getChildren().clear();
-
-        Label empty = new Label(
-                "Select a result from the table to see its details."
-        );
-
-        empty.getStyleClass().add("detail-copy");
-
-        empty.setWrapText(true);
-
-        detailContent.getChildren().add(empty);
-
-        addSafetyTip();
-    }
-
-    
-
-    private void addSafetyTip() {
-
-        Label tip = new Label(
-                "STAY SAFE\n" +
-                "When in doubt, avoid clicking links or sharing " +
-                "personal information. Visit official websites " +
-                "by typing their address yourself."
-        );
-
-        tip.getStyleClass().add("safety-tip");
-
-        tip.setWrapText(true);
-
-        detailContent.getChildren().add(tip);
-    }
-
-    
-
-    private String riskStyle(RiskLevel risk) {
-
-        if (risk == null) {
-            return "risk-notverified";
-        }
-
-        return switch (risk) {
-
-            case LOW -> "risk-low";
-
-            case MEDIUM -> "risk-medium";
-
-            case HIGH -> "risk-high";
-
-            case NOT_VERIFIED -> "risk-notverified";
-        };
-    }
-
-    
-
-    private void updateStats() {
-
-        totalValue.setText(
-                String.valueOf(
-                        resultsTable.getTotalCount()
-                )
-        );
-
-        lowValue.setText(
-                String.valueOf(
-                        resultsTable.getLowRiskCount()
-                )
-        );
-
-        attentionValue.setText(
-                String.valueOf(
-                        resultsTable.getAttentionCount()
-                )
-        );
-
-        processingValue.setText(
-                String.valueOf(
-                        resultsTable.getProcessingCount()
-                )
-        );
-    }
-
-    
-
-    private void runOnUi(Runnable action) {
-
+    private static void runOnUi(Runnable action) {
         if (Platform.isFxApplicationThread()) {
-
             action.run();
-
         } else {
-
             Platform.runLater(action);
         }
     }
 
-
+    public AnalysisController getController() {
+        return controller;
+    }
 
     public void shutdown() {
-
-        controller.shutdown();
+        if (shutdownDone.compareAndSet(false, true)) {
+            uiCoalescer.stop();
+            controller.shutdown();
+        }
     }
 }

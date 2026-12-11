@@ -25,6 +25,9 @@ public final class AiAnalyzer implements ThreatAnalyzer {
 
     @Override
     public ScanResult analyze(ThreatItem item) throws AnalysisException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new AnalysisException("Cancelled");
+        }
         if (item == null) {
             throw new AnalysisException("Threat item cannot be null");
         }
@@ -39,6 +42,10 @@ public final class AiAnalyzer implements ThreatAnalyzer {
                 0,
                 RiskLevel.LOW
         );
+
+        if (Thread.currentThread().isInterrupted()) {
+            throw new AnalysisException("Cancelled");
+        }
 
         if (assessment == null) {
             throw new AnalysisException("AI service unavailable or timed out");
