@@ -51,12 +51,15 @@ public class MainView extends BorderPane implements ProgressListener {
     }
 
     private static final int COALESCE_THRESHOLD = 20;
+    private static volatile boolean lightThemeActive = false;
 
     private final AnalysisController controller;
     private final AtomicBoolean shutdownDone = new AtomicBoolean(false);
+    private boolean lightMode = false;
 
     // Sidebar navigation
     private final Map<NavSection, Button> navButtons = new EnumMap<>(NavSection.class);
+    private final Button themeToggleBtn = new Button("Light Mode");
     private final Region sidebarStatusDot = new Region();
     private final Label sidebarStatusLabel = new Label("Ready to analyze");
 
@@ -77,14 +80,10 @@ public class MainView extends BorderPane implements ProgressListener {
     private final SettingsView settingsView;
     private final AboutView aboutView;
 
-    // Coalesced UI refresh state for high-throughput CSV batches
+    // Coalesced UI refresh and cancellation phase state for high-throughput CSV batches
     private final Timeline uiCoalescer;
+    private final ScanUiState uiState = new ScanUiState();
     private boolean statsDirty;
-    private boolean isRunning;
-    private boolean isCancelling;
-    private int latestDone;
-    private int latestTotal;
-    private String latestStatusText = "Ready to analyze.";
 
     private NavSection activeSection = NavSection.HOME;
 
@@ -97,9 +96,10 @@ public class MainView extends BorderPane implements ProgressListener {
                 controller::isAiConfigured,
                 controller::explainWithAi,
                 () -> navigateTo(NavSection.SETTINGS));
-        this.liveDetailsPane.setMinWidth(248);
-        this.liveDetailsPane.setPrefWidth(310);
-        this.liveDetailsPane.setMaxWidth(360);
+        this.liveDetailsPane.setMinWidth(390);
+        this.liveDetailsPane.setPrefWidth(455);
+        this.liveDetailsPane.setMaxWidth(560);
+        this.liveDetailsPane.setMaxHeight(Double.MAX_VALUE);
 
         this.liveResultsTable.setHeaderTitle("Live Scan Results");
         this.liveResultsTable.setMinWidth(0);
@@ -113,7 +113,8 @@ public class MainView extends BorderPane implements ProgressListener {
             }
         });
 
-        this.liveWorkspacePane = new HBox(14, liveResultsTable, liveDetailsPane);
+        this.liveWorkspacePane = new HBox(16, liveResultsTable, liveDetailsPane);
+        this.liveWorkspacePane.setFillHeight(true);
 
         this.homeView = new HomeView(
                 () -> openAnalyze(InputPanel.Mode.URL),
@@ -149,7 +150,11 @@ public class MainView extends BorderPane implements ProgressListener {
                 () -> navigateTo(NavSection.ANALYZE),
                 () -> navigateTo(NavSection.SETTINGS));
 
-        this.settingsView = new SettingsView(controller, this::handleAiConfigChanged);
+        this.settingsView = new SettingsView(
+                controller,
+                this::handleAiConfigChanged,
+                this::isLightMode,
+                this::setLightMode);
         this.aboutView = new AboutView();
 
         this.uiCoalescer = new Timeline(new KeyFrame(Duration.millis(60), e -> {
@@ -173,9 +178,9 @@ public class MainView extends BorderPane implements ProgressListener {
     private VBox buildSidebar() {
         VBox sidebar = new VBox(6);
         sidebar.getStyleClass().add("sidebar");
-        sidebar.setMinWidth(196);
-        sidebar.setPrefWidth(212);
-        sidebar.setMaxWidth(222);
+        sidebar.setMinWidth(216);
+        sidebar.setPrefWidth(232);
+        sidebar.setMaxWidth(246);
 
         // Centered brand lockup using the approved SIFT icon mark
         VBox brandBox = new VBox(3);
@@ -188,21 +193,27 @@ public class MainView extends BorderPane implements ProgressListener {
         tagline.getStyleClass().add("sidebar-tagline");
         brandBox.getChildren().addAll(iconMark, wordmark, tagline);
 
-        Button homeBtn = createNavButton(NavSection.HOME, "Home", SiftIcons.home(17));
-        Button analyzeBtn = createNavButton(NavSection.ANALYZE, "Analyze", SiftIcons.analyze(17));
-        Button csvBtn = createNavButton(NavSection.CSV_SCAN, "CSV Scan", SiftIcons.csv(17));
-        Button liveBtn = createNavButton(NavSection.LIVE_RESULTS, "Live Results", SiftIcons.live(17));
-        Button historyBtn = createNavButton(NavSection.HISTORY, "History", SiftIcons.history(17));
+        Button homeBtn = createNavButton(NavSection.HOME, "Home", SiftIcons.home(18));
+        Button analyzeBtn = createNavButton(NavSection.ANALYZE, "Analyze", SiftIcons.analyze(18));
+        Button csvBtn = createNavButton(NavSection.CSV_SCAN, "CSV Scan", SiftIcons.csv(18));
+        Button liveBtn = createNavButton(NavSection.LIVE_RESULTS, "Live Results", SiftIcons.live(18));
+        Button historyBtn = createNavButton(NavSection.HISTORY, "History", SiftIcons.history(18));
 
         Region divider = new Region();
         divider.getStyleClass().add("sidebar-divider");
         VBox.setMargin(divider, new javafx.geometry.Insets(8, 6, 8, 6));
 
-        Button settingsBtn = createNavButton(NavSection.SETTINGS, "Settings", SiftIcons.settings(17));
-        Button aboutBtn = createNavButton(NavSection.ABOUT, "About", SiftIcons.about(17));
+        Button settingsBtn = createNavButton(NavSection.SETTINGS, "Settings", SiftIcons.settings(18));
+        Button aboutBtn = createNavButton(NavSection.ABOUT, "About", SiftIcons.about(18));
 
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
+
+        // Theme toggle button (instant Light / Dark Mode switch)
+        themeToggleBtn.getStyleClass().add("theme-toggle-btn");
+        themeToggleBtn.setMaxWidth(Double.MAX_VALUE);
+        themeToggleBtn.setOnAction(e -> setLightMode(!lightMode));
+        updateThemeToggleButton();
 
         // Friendly capsule bottom status indicator
         sidebarStatusDot.getStyleClass().add("status-dot-ready");
@@ -222,8 +233,43 @@ public class MainView extends BorderPane implements ProgressListener {
                 settingsBtn,
                 aboutBtn,
                 spacer,
+                themeToggleBtn,
                 statusPill);
         return sidebar;
+    }
+
+    public static boolean isLightThemeActive() {
+        return lightThemeActive;
+    }
+
+    public boolean isLightMode() {
+        return lightMode;
+    }
+
+    public void setLightMode(boolean enableLight) {
+        this.lightMode = enableLight;
+        lightThemeActive = enableLight;
+        if (enableLight) {
+            if (!getStyleClass().contains("light-theme")) {
+                getStyleClass().add("light-theme");
+            }
+        } else {
+            getStyleClass().remove("light-theme");
+        }
+        updateThemeToggleButton();
+        if (settingsView != null) {
+            settingsView.refresh();
+        }
+    }
+
+    private void updateThemeToggleButton() {
+        if (lightMode) {
+            themeToggleBtn.setText("Dark Mode");
+            themeToggleBtn.setGraphic(SiftIcons.moon(17));
+        } else {
+            themeToggleBtn.setText("Light Mode");
+            themeToggleBtn.setGraphic(SiftIcons.sun(17));
+        }
     }
 
     private Button createNavButton(NavSection section, String label, Node icon) {
@@ -238,17 +284,19 @@ public class MainView extends BorderPane implements ProgressListener {
 
     private void connectInputActions() {
         inputPanel.setOnAnalyze((text, type) -> {
+            uiState.beginParsing("Starting analysis...");
             setBusyAcrossUi(true);
             updateSidebarStatus("Analyzing...", "status-dot-busy");
             progressPanel.setRunning(true);
-            progressPanel.setIndeterminate("Starting analysis...");
+            progressPanel.setIndeterminate(uiState.getDisplayedStatusText());
+            liveResultsView.setStatusBanner(uiState.getDisplayedStatusText(), true, false);
             controller.analyzeSingle(text, type);
         });
 
         inputPanel.setOnBrowseCsv(this::startCsvAnalysis);
 
         inputPanel.setOnClear(() -> {
-            if (!isRunning) {
+            if (!uiState.isBusy()) {
                 progressPanel.setStatusText("Input cleared.");
             }
         });
@@ -261,24 +309,33 @@ public class MainView extends BorderPane implements ProgressListener {
         if (file == null) {
             return;
         }
+        String readingStatus = "Reading CSV file " + file.getName() + "...";
+        uiState.beginParsing(readingStatus);
         inputPanel.setSelectedCsvFile(file);
         csvScanView.setSelectedFile(file);
         csvScanView.clearNotice();
         setBusyAcrossUi(true);
         updateSidebarStatus("Reading CSV...", "status-dot-busy");
         progressPanel.setRunning(true);
-        progressPanel.setIndeterminate("Reading CSV file " + file.getName() + "...");
+        progressPanel.setIndeterminate(readingStatus);
+        liveResultsView.setStatusBanner(readingStatus, true, false);
         controller.analyzeCsv(file);
     }
 
     private void requestCancel() {
-        isCancelling = true;
+        uiState.requestCancel();
+        if (uiState.isCancelling()) {
+            applyCancellingUiState();
+        }
+        controller.cancel();
+    }
+
+    private void applyCancellingUiState() {
         inputPanel.setCancelling();
         csvScanView.setCancelling();
         progressPanel.setCancelling();
-        liveResultsView.setStatusBanner("Cancellation requested. Stopping pending items...", true, true);
+        liveResultsView.setStatusBanner(ScanUiState.CANCELLING_STATUS_TEXT, true, true);
         updateSidebarStatus("Cancelling...", "status-dot-cancelling");
-        controller.cancel();
     }
 
     public void openAnalyze(InputPanel.Mode mode) {
@@ -387,6 +444,7 @@ public class MainView extends BorderPane implements ProgressListener {
 
     private void flushLiveMetrics() {
         statsDirty = false;
+        liveResultsTable.flushPendingUpdates();
         int total = liveResultsTable.getTotalCount();
         int low = liveResultsTable.getLowRiskCount();
         int medium = liveResultsTable.getMediumRiskCount();
@@ -400,12 +458,12 @@ public class MainView extends BorderPane implements ProgressListener {
 
         liveResultsView.updateStats(total, low, medium, high, notVerified, processing, failed, cancelled, timedOut);
         csvScanView.updateLiveSummary(total, completed, low, medium, high, notVerified, failed, cancelled, timedOut,
-                isRunning);
+                uiState.isBatchRunning(), uiState.isCancelling());
 
-        if (isRunning) {
-            progressPanel.setProgress(latestDone, latestTotal);
-            progressPanel.setStatusText(latestStatusText);
-            analyzeView.onProgress(latestDone, latestTotal);
+        if (uiState.isBatchRunning()) {
+            progressPanel.setProgress(uiState.getLatestDone(), uiState.getLatestTotal());
+            progressPanel.setStatusText(uiState.getDisplayedStatusText());
+            analyzeView.onProgress(uiState.getLatestDone(), uiState.getLatestTotal());
         }
     }
 
@@ -416,23 +474,25 @@ public class MainView extends BorderPane implements ProgressListener {
     public void onBatchStarted(List<ThreatItem> items) {
         runOnUi(() -> {
             List<ThreatItem> safeItems = items == null ? List.of() : items;
-            isRunning = true;
-            isCancelling = false;
-            latestDone = 0;
-            latestTotal = safeItems.size();
-            latestStatusText = "Analyzing " + safeItems.size()
-                    + (safeItems.size() == 1 ? " item..." : " items...");
+            uiState.onBatchStarted(safeItems.size());
 
             liveDetailsPane.beginNewBatch();
+            liveResultsTable.setBatchUpdating(safeItems.size() > COALESCE_THRESHOLD);
             liveResultsTable.setPendingItems(safeItems);
             analyzeView.onBatchStarted(safeItems);
 
             setBusyAcrossUi(true);
-            updateSidebarStatus("Analyzing...", "status-dot-busy");
             progressPanel.setRunning(true);
             progressPanel.setProgress(0, safeItems.size());
-            progressPanel.setStatusText(latestStatusText);
-            liveResultsView.setStatusBanner(latestStatusText, true, false);
+
+            if (uiState.isCancelling()) {
+                applyCancellingUiState();
+            } else {
+                String statusText = uiState.getDisplayedStatusText();
+                updateSidebarStatus("Analyzing...", "status-dot-busy");
+                progressPanel.setStatusText(statusText);
+                liveResultsView.setStatusBanner(statusText, true, false);
+            }
 
             ThreatItem selected = liveResultsTable.getSelectedItem();
             if (selected != null) {
@@ -457,10 +517,10 @@ public class MainView extends BorderPane implements ProgressListener {
                 return;
             }
             liveResultsTable.markRunning(item);
-            latestStatusText = "Analyzing item #" + item.getId() + "...";
+            uiState.onItemStarted(item.getId());
             statsDirty = true;
 
-            if (latestTotal <= COALESCE_THRESHOLD) {
+            if (uiState.getLatestTotal() <= COALESCE_THRESHOLD) {
                 flushLiveMetrics();
             }
         });
@@ -476,7 +536,7 @@ public class MainView extends BorderPane implements ProgressListener {
             analyzeView.onItemCompleted(result);
             statsDirty = true;
 
-            if (latestTotal <= COALESCE_THRESHOLD) {
+            if (uiState.getLatestTotal() <= COALESCE_THRESHOLD) {
                 flushLiveMetrics();
             }
         });
@@ -485,9 +545,7 @@ public class MainView extends BorderPane implements ProgressListener {
     @Override
     public void onProgress(int done, int total) {
         runOnUi(() -> {
-            latestDone = done;
-            latestTotal = total;
-            latestStatusText = "Processed " + done + " of " + total + " items.";
+            uiState.onProgress(done, total);
             statsDirty = true;
 
             if (total <= COALESCE_THRESHOLD) {
@@ -500,16 +558,14 @@ public class MainView extends BorderPane implements ProgressListener {
     public void onBatchFinished(BatchSummary summary) {
         runOnUi(() -> {
             uiCoalescer.stop();
-            isRunning = false;
-            isCancelling = false;
+            uiState.onBatchFinished(summary);
+            liveResultsTable.setBatchUpdating(false);
             setBusyAcrossUi(false);
             updateSidebarStatus("Ready to analyze", "status-dot-ready");
 
             flushLiveMetrics();
             if (summary != null) {
                 csvScanView.showBatchSummary(summary);
-                latestDone = summary.totalItems();
-                latestTotal = summary.totalItems();
             }
 
             String message = formatCompletionMessage(summary);
@@ -517,11 +573,7 @@ public class MainView extends BorderPane implements ProgressListener {
                     && (summary.batchCancelled() || summary.failedCount() > 0 || summary.timedOutCount() > 0);
 
             progressPanel.setRunning(false);
-            if (summary != null && summary.totalItems() > 0) {
-                progressPanel.setProgress(summary.totalItems(), summary.totalItems());
-            } else {
-                progressPanel.setProgress(0, 0);
-            }
+            progressPanel.setFinishedSummary(summary);
             progressPanel.setStatusText(message);
             liveResultsView.setStatusBanner(message, false, false);
 
@@ -542,8 +594,8 @@ public class MainView extends BorderPane implements ProgressListener {
     public void onBatchFinished() {
         runOnUi(() -> {
             uiCoalescer.stop();
-            isRunning = false;
-            isCancelling = false;
+            uiState.onBatchFinished(null);
+            liveResultsTable.setBatchUpdating(false);
             setBusyAcrossUi(false);
             updateSidebarStatus("Ready to analyze", "status-dot-ready");
             progressPanel.setRunning(false);
@@ -562,7 +614,9 @@ public class MainView extends BorderPane implements ProgressListener {
             }
             inputPanel.showWarning(message);
             csvScanView.showNotice(message, "notice-warning");
-            progressPanel.setStatusText("Warning: " + message);
+            if (!uiState.isCancelling()) {
+                progressPanel.setStatusText("Warning: " + message);
+            }
         });
     }
 
@@ -570,8 +624,9 @@ public class MainView extends BorderPane implements ProgressListener {
     public void onError(String message) {
         runOnUi(() -> {
             uiCoalescer.stop();
-            isRunning = false;
-            isCancelling = false;
+            uiState.onError();
+            liveResultsTable.setBatchUpdating(false);
+            liveResultsTable.flushPendingUpdates();
             setBusyAcrossUi(false);
             updateSidebarStatus("Ready to analyze", "status-dot-ready");
             progressPanel.setRunning(false);

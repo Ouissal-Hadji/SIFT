@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
  * Deterministic, local, in-memory dataset generator and sequential baseline verifier
  * for Sprint 2 concurrency benchmarks.
  *
- * Uses zero network access, zero Gemini AI calls, and zero disk I/O during timed runs.
+ * Uses zero network access, zero Groq AI calls, and zero disk I/O during timed runs.
  */
 final class BenchmarkDataset {
 

@@ -5,7 +5,7 @@ import com.threatscan.model.RiskLevel;
 import com.threatscan.model.ScanOutcome;
 import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
-import com.threatscan.service.GeminiAiService;
+import com.threatscan.service.GroqAiService;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -33,7 +33,7 @@ import java.util.function.Consumer;
 /**
  * Primary SIFT analysis screen modeled directly on the approved visual reference:
  * open hero header with SIFT mascot, multi-mode input card, luminous rule-based Analysis Result
- * card on the left, and Risk Levels + optional Gemini AI Analysis + real Recent Scans on the right.
+ * card on the left, and Risk Levels + optional Groq AI Analysis + real Recent Scans on the right.
  */
 public class AnalyzeView extends ScrollPane {
 
@@ -60,7 +60,7 @@ public class AnalyzeView extends ScrollPane {
     private ScanResult currentSingleResult;
     private BatchSummary currentMultiSummary;
 
-    private final Map<String, GeminiAiService.DetailedAiResponse> aiCache = new HashMap<>();
+    private final Map<String, GroqAiService.DetailedAiResponse> aiCache = new HashMap<>();
     private final Set<String> aiPending = new HashSet<>();
     private final Set<String> aiUnavailable = new HashSet<>();
 
@@ -149,9 +149,9 @@ public class AnalyzeView extends ScrollPane {
         leftCol.getChildren().addAll(inputPanel, resultArea);
 
         VBox rightCol = new VBox(14);
-        rightCol.setMinWidth(264);
-        rightCol.setPrefWidth(318);
-        rightCol.setMaxWidth(342);
+        rightCol.setMinWidth(296);
+        rightCol.setPrefWidth(352);
+        rightCol.setMaxWidth(384);
         rightCol.getChildren().addAll(
                 createRiskLegendCard(),
                 aiSlot,
@@ -616,7 +616,7 @@ public class AnalyzeView extends ScrollPane {
         title.setMinWidth(Region.USE_PREF_SIZE);
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        Label pill = new Label("Gemini");
+        Label pill = new Label("Groq");
         pill.getStyleClass().add("ai-badge");
         pill.setMinWidth(Region.USE_PREF_SIZE);
         header.getChildren().addAll(aiIcon, title, spacer, pill);
@@ -626,7 +626,7 @@ public class AnalyzeView extends ScrollPane {
 
         if (!configured) {
             Label info = new Label(
-                    "Gemini AI is optional and not configured yet. Add an API key in Settings for on-demand threat explanations."
+                    "Groq AI is optional and not configured yet. Add an API key in Settings for on-demand threat explanations."
             );
             info.getStyleClass().add("body-text");
             info.setWrapText(true);
@@ -650,7 +650,7 @@ public class AnalyzeView extends ScrollPane {
 
         if (currentBatchIsMultiItem) {
             Label info = new Label(
-                    "Select any row in Live Results or CSV Scan to request an on-demand Gemini AI explanation for that item."
+                    "Select any row in Live Results or CSV Scan to request an on-demand Groq AI explanation for that item."
             );
             info.getStyleClass().add("body-text");
             info.setWrapText(true);
@@ -676,7 +676,7 @@ public class AnalyzeView extends ScrollPane {
 
         if (currentSingleItem == null || currentSingleResult == null) {
             Label idle = new Label(
-                    "Gemini AI is ready for on-demand explanations. Run a URL or message check to explain matched local findings."
+                    "Groq AI is ready for on-demand explanations. Run a URL or message check to explain matched local findings."
             );
             idle.getStyleClass().add("body-text");
             idle.setWrapText(true);
@@ -696,7 +696,7 @@ public class AnalyzeView extends ScrollPane {
 
         String key = cacheKey(batchGeneration, currentSingleItem);
         if (aiCache.containsKey(key)) {
-            GeminiAiService.DetailedAiResponse resp = aiCache.get(key);
+            GroqAiService.DetailedAiResponse resp = aiCache.get(key);
 
             Label pHeading = new Label("AI EXPLANATION");
             pHeading.getStyleClass().add("ai-subheading");
@@ -711,7 +711,7 @@ public class AnalyzeView extends ScrollPane {
             sBody.setWrapText(true);
 
             Label disclaimer = new Label(
-                    "Generated on demand by Gemini from local rule findings. Does not change the rule risk level."
+                    "Generated on demand by Groq AI from local rule findings. Does not change the rule risk level."
             );
             disclaimer.getStyleClass().add("muted-text");
             disclaimer.setWrapText(true);
@@ -722,7 +722,7 @@ public class AnalyzeView extends ScrollPane {
             loading.setAlignment(Pos.CENTER_LEFT);
             ProgressIndicator spinner = new ProgressIndicator();
             spinner.setPrefSize(18, 18);
-            Label waiting = new Label("Requesting Gemini AI explanation...");
+            Label waiting = new Label("Requesting Groq AI explanation...");
             waiting.getStyleClass().add("ai-body");
             waiting.setWrapText(true);
             loading.getChildren().addAll(spinner, waiting);
@@ -730,7 +730,7 @@ public class AnalyzeView extends ScrollPane {
         } else {
             if (aiUnavailable.contains(key)) {
                 Label err = new Label(
-                        "Gemini AI could not respond right now. Check your network connection or API key in Settings."
+                        "Groq AI could not respond right now. Check your network connection or API key in Settings."
                 );
                 err.getStyleClass().add("notice-warning");
                 err.setWrapText(true);
@@ -747,7 +747,7 @@ public class AnalyzeView extends ScrollPane {
             HBox footer = new HBox();
             footer.setAlignment(Pos.CENTER_RIGHT);
             Button explainBtn = new Button(
-                    aiUnavailable.contains(key) ? "Retry Gemini AI" : "Explain with Gemini AI"
+                    aiUnavailable.contains(key) ? "Retry Groq AI" : "Explain with Groq AI"
             );
             explainBtn.setGraphic(SiftIcons.arrowRight(13));
             explainBtn.setContentDisplay(ContentDisplay.RIGHT);

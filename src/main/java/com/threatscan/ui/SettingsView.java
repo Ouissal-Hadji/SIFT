@@ -2,7 +2,7 @@ package com.threatscan.ui;
 
 import com.threatscan.controller.AnalysisController;
 import com.threatscan.model.BatchConfig;
-import com.threatscan.service.GeminiAiService;
+import com.threatscan.service.GroqAiService;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
@@ -17,17 +17,24 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * SIFT Settings screen exposing only real supported configuration:
- * masked Gemini API key management (never displayed in plain text) and
+ * masked Groq API key management (never displayed in plain text) and
  * read-only inspection of the active {@link BatchConfig} concurrency parameters.
  */
 public class SettingsView extends ScrollPane {
 
     private final AnalysisController controller;
     private final Runnable onAiConfigChanged;
+    private final BooleanSupplier lightModeSupplier;
+    private final Consumer<Boolean> lightModeSetter;
 
+    private final Label themeStatusBadge = new Label();
+    private final Button darkThemeBtn = new Button("Dark Mode");
+    private final Button lightThemeBtn = new Button("Light Mode");
     private final Label aiStatusBadge = new Label();
     private final PasswordField apiKeyField = new PasswordField();
     private final Button saveKeyBtn = new Button("Save API Key");
@@ -35,19 +42,31 @@ public class SettingsView extends ScrollPane {
     private final Label aiNoticeLabel = new Label();
 
     public SettingsView(AnalysisController controller, Runnable onAiConfigChanged) {
+        this(controller, onAiConfigChanged, null, null);
+    }
+
+    public SettingsView(
+            AnalysisController controller,
+            Runnable onAiConfigChanged,
+            BooleanSupplier lightModeSupplier,
+            Consumer<Boolean> lightModeSetter
+    ) {
         this.controller = controller;
         this.onAiConfigChanged = onAiConfigChanged;
+        this.lightModeSupplier = lightModeSupplier;
+        this.lightModeSetter = lightModeSetter;
 
         getStyleClass().add("main-scroll");
         setFitToWidth(true);
 
         VBox container = new VBox(18);
         container.getStyleClass().add("page-container");
-        container.setMaxWidth(880);
+        container.setMaxWidth(920);
 
         container.getChildren().addAll(
                 buildHeader(),
-                buildGeminiCard(),
+                buildAppearanceCard(),
+                buildGroqCard(),
                 buildEngineConfigCard()
         );
 
@@ -63,13 +82,61 @@ public class SettingsView extends ScrollPane {
         Label title = new Label("Settings");
         title.getStyleClass().add("page-title");
 
-        Label subtitle = new Label("Manage optional Gemini AI configuration and inspect active engine settings.");
+        Label subtitle = new Label("Customize appearance, manage optional Groq AI configuration, and inspect active engine settings.");
         subtitle.getStyleClass().add("page-subtitle");
 
         return new VBox(2, title, subtitle);
     }
 
-    private VBox buildGeminiCard() {
+    private VBox buildAppearanceCard() {
+        VBox card = new VBox(12);
+        card.getStyleClass().add("surface-card");
+
+        HBox titleRow = new HBox(10);
+        titleRow.setAlignment(Pos.CENTER_LEFT);
+        Node sunIcon = SiftIcons.sun(18);
+        sunIcon.getStyleClass().add("icon-cyan");
+        Label title = new Label("Appearance & Theme");
+        title.getStyleClass().add("card-title");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        titleRow.getChildren().addAll(sunIcon, title, spacer, themeStatusBadge);
+
+        Label desc = new Label(
+                "Switch between the bright navy Dark Mode and high-contrast Light Mode at any time. "
+                        + "Both themes preserve the exact SIFT layout and risk color system."
+        );
+        desc.getStyleClass().add("body-text");
+        desc.setWrapText(true);
+
+        darkThemeBtn.setGraphic(SiftIcons.moon(16));
+        darkThemeBtn.getStyleClass().add("mode-tab");
+        darkThemeBtn.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(darkThemeBtn, Priority.ALWAYS);
+        darkThemeBtn.setOnAction(e -> applyThemeSelection(false));
+
+        lightThemeBtn.setGraphic(SiftIcons.sun(16));
+        lightThemeBtn.getStyleClass().add("mode-tab");
+        lightThemeBtn.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(lightThemeBtn, Priority.ALWAYS);
+        lightThemeBtn.setOnAction(e -> applyThemeSelection(true));
+
+        HBox switcher = new HBox(6, darkThemeBtn, lightThemeBtn);
+        switcher.getStyleClass().add("mode-tab-bar");
+        switcher.setMaxWidth(360);
+
+        card.getChildren().addAll(titleRow, desc, switcher);
+        return card;
+    }
+
+    private void applyThemeSelection(boolean light) {
+        if (lightModeSetter != null) {
+            lightModeSetter.accept(light);
+        }
+        refresh();
+    }
+
+    private VBox buildGroqCard() {
         VBox card = new VBox(12);
         card.getStyleClass().add("surface-card");
 
@@ -77,23 +144,23 @@ public class SettingsView extends ScrollPane {
         titleRow.setAlignment(Pos.CENTER_LEFT);
         Node keyIcon = SiftIcons.key(18);
         keyIcon.getStyleClass().add("icon-ai");
-        Label title = new Label("Gemini AI Integration (Optional)");
+        Label title = new Label("Groq AI Integration (Optional)");
         title.getStyleClass().add("card-title");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         titleRow.getChildren().addAll(keyIcon, title, spacer, aiStatusBadge);
 
         Label desc = new Label(
-                "Gemini AI generates optional plain-language explanations and next steps on demand. "
+                "Groq AI (" + GroqAiService.getInstance().getModel() + ") generates optional plain-language explanations and next steps on demand. "
                         + "It never alters rule-based risk classifications, and SIFT works completely offline without an API key."
         );
         desc.getStyleClass().add("body-text");
         desc.setWrapText(true);
 
-        Label inputLabel = new Label("Gemini API Key (masked input, stored key is never shown)");
+        Label inputLabel = new Label("Groq API Key (masked input, stored key is never shown)");
         inputLabel.getStyleClass().add("field-label");
 
-        apiKeyField.setPromptText("Paste a new Gemini API key...");
+        apiKeyField.setPromptText("Paste a new Groq API key...");
         apiKeyField.setOnAction(e -> saveApiKey());
         HBox.setHgrow(apiKeyField, Priority.ALWAYS);
 
@@ -114,7 +181,7 @@ public class SettingsView extends ScrollPane {
         aiNoticeLabel.setManaged(false);
 
         Label note = new Label(
-                "Key resolution order: system properties, GEMINI_API_KEY environment variable, ~/.threatscan_gemini_key, or local .env file."
+                "Key resolution order: system properties (-Dgroq.api.key), GROQ_API_KEY environment variable, ~/.threatscan_groq_key, or local .env file."
         );
         note.getStyleClass().add("muted-text");
         note.setWrapText(true);
@@ -187,14 +254,14 @@ public class SettingsView extends ScrollPane {
     private void saveApiKey() {
         String key = apiKeyField.getText() == null ? "" : apiKeyField.getText().trim();
         if (key.isEmpty()) {
-            showAiNotice("Enter a Gemini API key before saving, or use Clear Stored Key to remove it.", "notice-error");
+            showAiNotice("Enter a Groq API key before saving, or use Clear Stored Key to remove it.", "notice-error");
             apiKeyField.requestFocus();
             return;
         }
-        GeminiAiService.getInstance().setApiKey(key);
+        GroqAiService.getInstance().setApiKey(key);
         apiKeyField.clear();
         refresh();
-        showAiNotice("Gemini API key saved. Optional on-demand AI explanations are now enabled.", "notice-success");
+        showAiNotice("Groq API key saved. Optional on-demand AI explanations are now enabled.", "notice-success");
         if (onAiConfigChanged != null) {
             onAiConfigChanged.run();
         }
@@ -202,17 +269,17 @@ public class SettingsView extends ScrollPane {
 
     private void confirmAndClearApiKey() {
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
-        confirm.setTitle("Clear Gemini API Key");
-        confirm.setHeaderText("Remove the stored Gemini API key?");
+        confirm.setTitle("Clear Groq API Key");
+        confirm.setHeaderText("Remove the stored Groq API key?");
         confirm.setContentText("SIFT will continue running local rule-based analysis offline without AI explanations.");
         HistoryView.applySiftDialogStyle(confirm);
 
         Optional<ButtonType> choice = confirm.showAndWait();
         if (choice.isPresent() && choice.get() == ButtonType.OK) {
-            GeminiAiService.getInstance().setApiKey("");
+            GroqAiService.getInstance().setApiKey("");
             apiKeyField.clear();
             refresh();
-            showAiNotice("Stored Gemini API key cleared.", "notice-info");
+            showAiNotice("Stored Groq API key cleared.", "notice-info");
             if (onAiConfigChanged != null) {
                 onAiConfigChanged.run();
             }
@@ -237,5 +304,16 @@ public class SettingsView extends ScrollPane {
         aiStatusBadge.getStyleClass().setAll("outcome-badge", configured ? "outcome-completed" : "outcome-neutral");
         aiStatusBadge.setText(configured ? "Configured" : "Not Configured");
         clearKeyBtn.setDisable(!configured);
+
+        boolean light = lightModeSupplier != null && lightModeSupplier.getAsBoolean();
+        themeStatusBadge.getStyleClass().setAll("type-pill");
+        themeStatusBadge.setText(light ? "Light Mode" : "Dark Mode");
+        darkThemeBtn.getStyleClass().remove("mode-tab-active");
+        lightThemeBtn.getStyleClass().remove("mode-tab-active");
+        if (light) {
+            lightThemeBtn.getStyleClass().add("mode-tab-active");
+        } else {
+            darkThemeBtn.getStyleClass().add("mode-tab-active");
+        }
     }
 }

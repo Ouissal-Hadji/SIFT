@@ -5,7 +5,6 @@ import com.threatscan.model.RiskLevel;
 import com.threatscan.model.ScanOutcome;
 import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
-import javafx.beans.Observable;
 import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
@@ -31,26 +30,28 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
- * High-throughput live results table with O(1) incremental counters, bulk pending insertion,
- * distinct Sprint 2 terminal outcomes (Complete, Failed, Cancelled, Timed Out), icon+label risk
+ * High-throughput live results table with O(1) incremental counters, bulk
+ * pending insertion,
+ * distinct Sprint 2 terminal outcomes (Complete, Failed, Cancelled, Timed Out),
+ * icon+label risk
  * badges, and non-intrusive row selection.
  */
 public class ResultsTableView extends VBox {
 
     private final TableView<ResultRow> table = new TableView<>();
 
-    private final ObservableList<ResultRow> rows =
-            FXCollections.observableArrayList(row -> new Observable[]{
-                    row.typeProperty(),
-                    row.riskProperty(),
-                    row.outcomeProperty()
-            });
+    private final ObservableList<ResultRow> rows = FXCollections.observableArrayList();
 
     private final FilteredList<ResultRow> filteredRows = new FilteredList<>(rows, r -> true);
     private final Map<Integer, ResultRow> rowsById = new HashMap<>();
+
+    private boolean batchUpdating;
+    private boolean filterDirty;
+    private boolean countPillDirty;
 
     private final TextField searchField = new TextField();
     private final ComboBox<String> typeFilterBox = new ComboBox<>();
@@ -106,8 +107,8 @@ public class ResultsTableView extends VBox {
 
         typeFilterBox.getItems().addAll("All types", "URLs", "Messages");
         typeFilterBox.setValue("All types");
-        typeFilterBox.setMinWidth(98);
-        typeFilterBox.setPrefWidth(110);
+        typeFilterBox.setMinWidth(114);
+        typeFilterBox.setPrefWidth(128);
         typeFilterBox.valueProperty().addListener((obs, o, n) -> applyFilter());
 
         riskFilterBox.getItems().addAll(
@@ -119,11 +120,10 @@ public class ResultsTableView extends VBox {
                 "Not verified",
                 "Failed",
                 "Cancelled",
-                "Timed out"
-        );
+                "Timed out");
         riskFilterBox.setValue("All results");
-        riskFilterBox.setMinWidth(108);
-        riskFilterBox.setPrefWidth(124);
+        riskFilterBox.setMinWidth(128);
+        riskFilterBox.setPrefWidth(148);
         riskFilterBox.valueProperty().addListener((obs, o, n) -> applyFilter());
 
         HBox controlsRow = new HBox(8, searchField, typeFilterBox, riskFilterBox);
@@ -145,37 +145,37 @@ public class ResultsTableView extends VBox {
         idCol.setCellValueFactory(d -> d.getValue().idProperty());
         idCol.setMinWidth(38);
         idCol.setPrefWidth(42);
-        idCol.setMaxWidth(52);
+        idCol.setMaxWidth(50);
 
         TableColumn<ResultRow, String> inputCol = new TableColumn<>("Input");
         inputCol.setCellValueFactory(d -> d.getValue().inputProperty());
-        inputCol.setMinWidth(120);
-        inputCol.setPrefWidth(210);
+        inputCol.setMinWidth(115);
+        inputCol.setPrefWidth(195);
 
         TableColumn<ResultRow, String> typeCol = new TableColumn<>("Type");
         typeCol.setCellValueFactory(d -> d.getValue().typeProperty());
-        typeCol.setMinWidth(64);
-        typeCol.setPrefWidth(72);
+        typeCol.setMinWidth(68);
+        typeCol.setPrefWidth(74);
         typeCol.setMaxWidth(84);
 
         TableColumn<ResultRow, RiskLevel> riskCol = new TableColumn<>("Risk Level");
         riskCol.setCellValueFactory(d -> d.getValue().riskProperty());
         riskCol.setCellFactory(col -> new RiskBadgeCell());
-        riskCol.setMinWidth(120);
-        riskCol.setPrefWidth(128);
-        riskCol.setMaxWidth(144);
+        riskCol.setMinWidth(134);
+        riskCol.setPrefWidth(142);
+        riskCol.setMaxWidth(158);
 
         TableColumn<ResultRow, String> outcomeCol = new TableColumn<>("Outcome");
         outcomeCol.setCellValueFactory(d -> d.getValue().outcomeProperty());
         outcomeCol.setCellFactory(col -> new OutcomeTextCell());
-        outcomeCol.setMinWidth(86);
-        outcomeCol.setPrefWidth(94);
-        outcomeCol.setMaxWidth(110);
+        outcomeCol.setMinWidth(108);
+        outcomeCol.setPrefWidth(116);
+        outcomeCol.setMaxWidth(130);
 
         TableColumn<ResultRow, String> scoreCol = new TableColumn<>("Score");
         scoreCol.setCellValueFactory(d -> d.getValue().scoreProperty());
-        scoreCol.setMinWidth(48);
-        scoreCol.setPrefWidth(56);
+        scoreCol.setMinWidth(52);
+        scoreCol.setPrefWidth(58);
         scoreCol.setMaxWidth(68);
 
         table.getColumns().addAll(List.of(idCol, inputCol, typeCol, riskCol, outcomeCol, scoreCol));
@@ -195,7 +195,10 @@ public class ResultsTableView extends VBox {
         this.selectionAction = action;
     }
 
-    /** Bulk-loads all pending rows for a batch in one ObservableList mutation (avoids N event fires). */
+    /**
+     * Bulk-loads all pending rows for a batch in one ObservableList mutation
+     * (avoids N event fires).
+     */
     public void setPendingItems(List<ThreatItem> items) {
         clear();
         if (items == null || items.isEmpty()) {
@@ -265,6 +268,40 @@ public class ResultsTableView extends VBox {
         row.details.set("Analyzing...");
     }
 
+    public void setBatchUpdating(boolean batchUpdating) {
+        this.batchUpdating = batchUpdating;
+    }
+
+    /**
+     * Flushes any deferred filter re-evaluation, count-pill text update, and empty-selection
+     * recovery accumulated while {@code batchUpdating} is enabled.
+     */
+    public void flushPendingUpdates() {
+        boolean needFilter = filterDirty && isFilterActive();
+        boolean needCount = countPillDirty;
+        filterDirty = false;
+        countPillDirty = false;
+
+        if (needFilter) {
+            applyFilter();
+        } else if (needCount) {
+            updateCountPill();
+        }
+
+        if (table.getSelectionModel().getSelectedItem() == null && !filteredRows.isEmpty()) {
+            table.getSelectionModel().select(0);
+        }
+    }
+
+    private boolean isFilterActive() {
+        String typeFilter = typeFilterBox.getValue();
+        String riskFilter = riskFilterBox.getValue();
+        String query = searchField.getText();
+        return (typeFilter != null && !"All types".equalsIgnoreCase(typeFilter))
+                || (riskFilter != null && !"All results".equalsIgnoreCase(riskFilter))
+                || (query != null && !query.isBlank());
+    }
+
     public void showResult(ScanResult result) {
         if (result == null || result.getItem() == null) {
             return;
@@ -280,9 +317,25 @@ public class ResultsTableView extends VBox {
         }
 
         applyResultToRow(row, result, true);
-        updateCountPill();
 
-        // Preserve user row selection; only auto-select if nothing is currently selected
+        if (batchUpdating) {
+            filterDirty = true;
+            countPillDirty = true;
+            ResultRow selected = table.getSelectionModel().getSelectedItem();
+            if (selected == row && selectionAction != null) {
+                selectionAction.accept(item);
+            }
+            return;
+        }
+
+        if (isFilterActive()) {
+            applyFilter();
+        } else {
+            updateCountPill();
+        }
+
+        // Preserve user row selection; only auto-select if nothing is currently
+        // selected
         ResultRow selected = table.getSelectionModel().getSelectedItem();
         if (selected == null && filteredRows.contains(row)) {
             table.getSelectionModel().select(row);
@@ -374,6 +427,8 @@ public class ResultsTableView extends VBox {
         failedCount = 0;
         cancelledCount = 0;
         timedOutCount = 0;
+        filterDirty = false;
+        countPillDirty = false;
         table.getSelectionModel().clearSelection();
         placeholderLabel.setText("No scan results yet. Start a URL, message, or CSV analysis.");
         updateCountPill();
@@ -412,33 +467,41 @@ public class ResultsTableView extends VBox {
         String riskFilter = riskFilterBox.getValue() == null ? "All results" : riskFilterBox.getValue();
         String query = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
 
-        filteredRows.setPredicate(row -> {
-            if ("URLs".equalsIgnoreCase(typeFilter) && !"URL".equalsIgnoreCase(row.typeProperty().get())) {
-                return false;
-            }
-            if ("Messages".equalsIgnoreCase(typeFilter) && !"MESSAGE".equalsIgnoreCase(row.typeProperty().get())) {
-                return false;
-            }
-            if (!query.isEmpty()) {
-                String haystack = (row.inputProperty().get() + " " + row.detailsProperty().get()).toLowerCase(Locale.ROOT);
-                if (!haystack.contains(query)) {
+        filterDirty = false;
+        countPillDirty = false;
+
+        // Distinct Predicate instance forces FilteredList to re-evaluate rows whose risk/outcome updated in place.
+        filteredRows.setPredicate(new Predicate<ResultRow>() {
+            @Override
+            public boolean test(ResultRow row) {
+                if ("URLs".equalsIgnoreCase(typeFilter) && !"URL".equalsIgnoreCase(row.typeProperty().get())) {
                     return false;
                 }
-            }
+                if ("Messages".equalsIgnoreCase(typeFilter) && !"MESSAGE".equalsIgnoreCase(row.typeProperty().get())) {
+                    return false;
+                }
+                if (!query.isEmpty()) {
+                    String haystack = (row.inputProperty().get() + " " + row.detailsProperty().get())
+                            .toLowerCase(Locale.ROOT);
+                    if (!haystack.contains(query)) {
+                        return false;
+                    }
+                }
 
-            RiskLevel r = row.riskProperty().get();
-            String outcome = row.outcomeProperty().get();
-            return switch (riskFilter) {
-                case "Low risk" -> r == RiskLevel.LOW;
-                case "Medium risk" -> r == RiskLevel.MEDIUM;
-                case "High risk" -> r == RiskLevel.HIGH;
-                case "Need attention" -> r == RiskLevel.MEDIUM || r == RiskLevel.HIGH || r == RiskLevel.NOT_VERIFIED;
-                case "Not verified" -> r == RiskLevel.NOT_VERIFIED;
-                case "Failed" -> "Failed".equalsIgnoreCase(outcome);
-                case "Cancelled" -> "Cancelled".equalsIgnoreCase(outcome);
-                case "Timed out" -> "Timed Out".equalsIgnoreCase(outcome);
-                default -> true;
-            };
+                RiskLevel r = row.riskProperty().get();
+                String outcome = row.outcomeProperty().get();
+                return switch (riskFilter) {
+                    case "Low risk" -> r == RiskLevel.LOW;
+                    case "Medium risk" -> r == RiskLevel.MEDIUM;
+                    case "High risk" -> r == RiskLevel.HIGH;
+                    case "Need attention" -> r == RiskLevel.MEDIUM || r == RiskLevel.HIGH || r == RiskLevel.NOT_VERIFIED;
+                    case "Not verified" -> r == RiskLevel.NOT_VERIFIED;
+                    case "Failed" -> "Failed".equalsIgnoreCase(outcome);
+                    case "Cancelled" -> "Cancelled".equalsIgnoreCase(outcome);
+                    case "Timed out" -> "Timed Out".equalsIgnoreCase(outcome);
+                    default -> true;
+                };
+            }
         });
 
         if (rows.isEmpty()) {
@@ -479,17 +542,49 @@ public class ResultsTableView extends VBox {
     }
 
     // O(1) incremental counter getters
-    public int getTotalCount()        { return rows.size(); }
-    public int getLowRiskCount()      { return lowCount; }
-    public int getMediumRiskCount()   { return mediumCount; }
-    public int getHighRiskCount()     { return highCount; }
-    public int getNotVerifiedCount()  { return notVerifiedCount; }
-    public int getAttentionCount()    { return mediumCount + highCount + notVerifiedCount; }
-    public int getProcessingCount()   { return processingCount; }
-    public int getCompletedCount()    { return completedCount; }
-    public int getFailedCount()       { return failedCount; }
-    public int getCancelledCount()    { return cancelledCount; }
-    public int getTimedOutCount()     { return timedOutCount; }
+    public int getTotalCount() {
+        return rows.size();
+    }
+
+    public int getLowRiskCount() {
+        return lowCount;
+    }
+
+    public int getMediumRiskCount() {
+        return mediumCount;
+    }
+
+    public int getHighRiskCount() {
+        return highCount;
+    }
+
+    public int getNotVerifiedCount() {
+        return notVerifiedCount;
+    }
+
+    public int getAttentionCount() {
+        return mediumCount + highCount + notVerifiedCount;
+    }
+
+    public int getProcessingCount() {
+        return processingCount;
+    }
+
+    public int getCompletedCount() {
+        return completedCount;
+    }
+
+    public int getFailedCount() {
+        return failedCount;
+    }
+
+    public int getCancelledCount() {
+        return cancelledCount;
+    }
+
+    public int getTimedOutCount() {
+        return timedOutCount;
+    }
 
     private ResultRow findRow(ThreatItem item) {
         return item == null ? null : rowsById.get(item.getId());
@@ -554,12 +649,32 @@ public class ResultsTableView extends VBox {
             this.type = new SimpleStringProperty(item.getType().name());
         }
 
-        SimpleIntegerProperty idProperty()             { return id; }
-        SimpleStringProperty inputProperty()           { return input; }
-        SimpleStringProperty typeProperty()            { return type; }
-        SimpleObjectProperty<RiskLevel> riskProperty() { return risk; }
-        SimpleStringProperty outcomeProperty()         { return outcome; }
-        SimpleStringProperty scoreProperty()           { return score; }
-        SimpleStringProperty detailsProperty()         { return details; }
+        SimpleIntegerProperty idProperty() {
+            return id;
+        }
+
+        SimpleStringProperty inputProperty() {
+            return input;
+        }
+
+        SimpleStringProperty typeProperty() {
+            return type;
+        }
+
+        SimpleObjectProperty<RiskLevel> riskProperty() {
+            return risk;
+        }
+
+        SimpleStringProperty outcomeProperty() {
+            return outcome;
+        }
+
+        SimpleStringProperty scoreProperty() {
+            return score;
+        }
+
+        SimpleStringProperty detailsProperty() {
+            return details;
+        }
     }
 }

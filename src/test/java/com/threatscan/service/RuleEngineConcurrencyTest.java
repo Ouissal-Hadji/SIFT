@@ -141,7 +141,7 @@ class RuleEngineConcurrencyTest {
 
     @Test
     void hybridThreatAnalyzerThrowsCancelledWhenInterruptedDuringAiAssess() {
-        GeminiAiService interruptedService = new GeminiAiService() {
+        GroqAiService interruptedService = new GroqAiService() {
             @Override
             public boolean isConfigured() {
                 return true;
@@ -168,7 +168,7 @@ class RuleEngineConcurrencyTest {
 
     @Test
     void hybridThreatAnalyzerThrowsCancelledWhenInterruptedWithRuntimeException() {
-        GeminiAiService interruptedThrowingService = new GeminiAiService() {
+        GroqAiService interruptedThrowingService = new GroqAiService() {
             @Override
             public boolean isConfigured() {
                 return true;
@@ -195,7 +195,7 @@ class RuleEngineConcurrencyTest {
 
     @Test
     void hybridThreatAnalyzerPropagatesSeriousJvmError() {
-        GeminiAiService errorService = new GeminiAiService() {
+        GroqAiService errorService = new GroqAiService() {
             @Override
             public boolean isConfigured() {
                 return true;
@@ -215,7 +215,7 @@ class RuleEngineConcurrencyTest {
 
     @Test
     void aiAnalyzerDistinguishesInterruptionFromUnavailableService() {
-        GeminiAiService interruptedService = new GeminiAiService() {
+        GroqAiService interruptedService = new GroqAiService() {
             @Override
             public boolean isConfigured() {
                 return true;
@@ -239,7 +239,7 @@ class RuleEngineConcurrencyTest {
             Thread.interrupted();
         }
 
-        GeminiAiService offlineService = new GeminiAiService() {
+        GroqAiService offlineService = new GroqAiService() {
             @Override
             public boolean isConfigured() {
                 return true;

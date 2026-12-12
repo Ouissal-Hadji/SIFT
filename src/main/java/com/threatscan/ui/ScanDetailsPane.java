@@ -4,7 +4,7 @@ import com.threatscan.model.RiskLevel;
 import com.threatscan.model.ScanOutcome;
 import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
-import com.threatscan.service.GeminiAiService;
+import com.threatscan.service.GroqAiService;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -28,7 +28,7 @@ import java.util.function.Consumer;
 
 /**
  * Reusable details and evidence inspector showing rule-based classification, real score,
- * final outcome, matched indicators, and an optional on-demand Gemini AI explanation section
+ * final outcome, matched indicators, and an optional on-demand Groq AI explanation section
  * with batch-scoped caching.
  */
 public class ScanDetailsPane extends VBox {
@@ -38,18 +38,18 @@ public class ScanDetailsPane extends VBox {
         void requestExplanation(
                 ThreatItem item,
                 ScanResult result,
-                Consumer<GeminiAiService.DetailedAiResponse> callback
+                Consumer<GroqAiService.DetailedAiResponse> callback
         );
     }
 
-    private final VBox body = new VBox(12);
+    private final VBox body = new VBox(11);
     private final BooleanSupplier aiConfiguredSupplier;
     private final AiExplanationRequester aiRequester;
     private final Runnable openSettingsAction;
 
     // Batch-scoped AI state: reset whenever a new batch begins so stale responses never leak
     private long batchGeneration = 0;
-    private final Map<String, GeminiAiService.DetailedAiResponse> aiCache = new HashMap<>();
+    private final Map<String, GroqAiService.DetailedAiResponse> aiCache = new HashMap<>();
     private final Set<String> aiPending = new HashSet<>();
     private final Set<String> aiUnavailable = new HashSet<>();
 
@@ -66,22 +66,24 @@ public class ScanDetailsPane extends VBox {
         this.openSettingsAction = openSettingsAction;
 
         getStyleClass().add("surface-card");
-        setSpacing(12);
-        setPadding(new Insets(18));
+        setSpacing(10);
+        setPadding(new Insets(16, 20, 16, 20));
+        setMaxHeight(Double.MAX_VALUE);
 
         Label heading = new Label("Scan Details");
-        heading.getStyleClass().add("card-title");
+        heading.getStyleClass().add("details-title");
 
         Label sub = new Label("Evidence and optional AI explanation");
         sub.getStyleClass().add("muted-text");
 
-        VBox header = new VBox(2, heading, sub);
+        VBox header = new VBox(3, heading, sub);
 
         body.setFillWidth(true);
         body.setMinWidth(0);
         ScrollPane scroll = new ScrollPane(body);
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setMaxHeight(Double.MAX_VALUE);
         scroll.getStyleClass().add("content-scroll");
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
@@ -97,7 +99,7 @@ public class ScanDetailsPane extends VBox {
         aiUnavailable.clear();
     }
 
-    /** Refreshes the currently displayed item (for example after Gemini API key changes in Settings). */
+    /** Refreshes the currently displayed item (for example after Groq API key changes in Settings). */
     public void refresh() {
         if (currentItem == null) {
             showEmptyState();
@@ -115,7 +117,7 @@ public class ScanDetailsPane extends VBox {
         empty.setAlignment(Pos.CENTER_LEFT);
         empty.setPadding(new Insets(12, 0, 8, 0));
 
-        Label msg = new Label("Select a result row to inspect its risk level, rule findings, and optional Gemini AI explanation.");
+        Label msg = new Label("Select a result row to inspect its risk level, rule findings, and optional Groq AI explanation.");
         msg.getStyleClass().add("body-text");
         msg.setWrapText(true);
 
@@ -174,8 +176,9 @@ public class ScanDetailsPane extends VBox {
         RiskLevel risk = result.getRisk() == null ? RiskLevel.NOT_VERIFIED : result.getRisk();
         ScanOutcome outcome = result.getOutcome() == null ? ScanOutcome.FAILED : result.getOutcome();
 
-        VBox summaryCard = new VBox(8);
+        VBox summaryCard = new VBox(6);
         summaryCard.getStyleClass().addAll("result-card", SiftBadges.riskCardClass(risk));
+        summaryCard.setPadding(new Insets(14, 18, 14, 18));
 
         HBox badgeRow = new HBox(8, SiftBadges.createRiskBadge(risk), SiftBadges.createOutcomeBadge(outcome));
         badgeRow.setAlignment(Pos.CENTER_LEFT);
@@ -231,7 +234,7 @@ public class ScanDetailsPane extends VBox {
             body.getChildren().add(none);
         }
 
-        // 5. Optional Gemini AI explanation section (restrained violet identity)
+        // 5. Optional Groq AI explanation section (restrained violet identity)
         body.getChildren().add(buildAiSection(item, result));
     }
 
@@ -248,7 +251,7 @@ public class ScanDetailsPane extends VBox {
         title.setMinWidth(Region.USE_PREF_SIZE);
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        Label providerPill = new Label("Gemini");
+        Label providerPill = new Label("Groq");
         providerPill.getStyleClass().add("ai-badge");
         providerPill.setMinWidth(Region.USE_PREF_SIZE);
         header.getChildren().addAll(aiIcon, title, spacer, providerPill);
@@ -265,7 +268,7 @@ public class ScanDetailsPane extends VBox {
 
         if (!aiConfiguredSupplier.getAsBoolean()) {
             Label info = new Label(
-                    "Gemini AI is optional and currently not configured. Add a Gemini API key in Settings to request on-demand explanations."
+                    "Groq AI is optional and currently not configured. Add a Groq API key in Settings to request on-demand explanations."
             );
             info.getStyleClass().add("body-text");
             info.setWrapText(true);
@@ -283,7 +286,7 @@ public class ScanDetailsPane extends VBox {
 
         String key = cacheKey(batchGeneration, item);
         if (aiCache.containsKey(key)) {
-            GeminiAiService.DetailedAiResponse resp = aiCache.get(key);
+            GroqAiService.DetailedAiResponse resp = aiCache.get(key);
             Label detailHeading = new Label("AI EXPLANATION");
             detailHeading.getStyleClass().add("ai-subheading");
             Label detailBody = new Label(resp.problemDetails());
@@ -297,7 +300,7 @@ public class ScanDetailsPane extends VBox {
             solBody.setWrapText(true);
 
             Label disclaimer = new Label(
-                    "Generated on demand by Gemini from local rule findings. Does not change the rule-based risk level or query external threat feeds."
+                    "Generated on demand by Groq AI from local rule findings. Does not change the rule-based risk level or query external threat feeds."
             );
             disclaimer.getStyleClass().add("muted-text");
             disclaimer.setWrapText(true);
@@ -308,14 +311,14 @@ public class ScanDetailsPane extends VBox {
             loading.setAlignment(Pos.CENTER_LEFT);
             ProgressIndicator spinner = new ProgressIndicator();
             spinner.setPrefSize(18, 18);
-            Label waiting = new Label("Requesting explanation from Gemini AI...");
+            Label waiting = new Label("Requesting explanation from Groq AI...");
             waiting.getStyleClass().add("ai-body");
             loading.getChildren().addAll(spinner, waiting);
             aiCard.getChildren().add(loading);
         } else {
             if (aiUnavailable.contains(key)) {
                 Label error = new Label(
-                        "Gemini AI could not return an explanation right now. Check your network connection or API key in Settings."
+                        "Groq AI could not return an explanation right now. Check your network connection or API key in Settings."
                 );
                 error.getStyleClass().add("notice-warning");
                 error.setWrapText(true);
@@ -330,7 +333,7 @@ public class ScanDetailsPane extends VBox {
             }
 
             Button requestBtn = new Button(
-                    aiUnavailable.contains(key) ? "Retry Gemini AI Explanation" : "Explain with Gemini AI"
+                    aiUnavailable.contains(key) ? "Retry Groq AI Explanation" : "Explain with Groq AI"
             );
             requestBtn.setGraphic(SiftIcons.ai(15));
             requestBtn.getStyleClass().addAll("btn-ai", "btn-compact");

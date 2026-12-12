@@ -1,27 +1,26 @@
 package com.threatscan.ui;
 
 import com.threatscan.model.BatchSummary;
+import com.threatscan.model.RiskLevel;
 import com.threatscan.model.ScanOutcome;
 import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
 import com.threatscan.service.ScanHistoryService;
-import javafx.beans.property.SimpleIntegerProperty;
-import javafx.beans.property.SimpleLongProperty;
-import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
-import javafx.scene.control.TableCell;
-import javafx.scene.control.TableColumn;
-import javafx.scene.control.TableView;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.net.URL;
@@ -35,8 +34,11 @@ import java.util.function.BooleanSupplier;
 
 /**
  * Session scan history browser connected directly to {@link ScanHistoryService}.
- * Clearly communicates bounded in-memory retention and provides read-only inspection of
- * recorded immutable {@link BatchSummary} snapshots.
+ * Organized as a clear full-height master-detail workspace:
+ * - Left: cleanly formatted scan/batch list (plus a filterable item table whenever
+ *   a multi-item CSV batch is selected).
+ * - Right: full-height, wide {@link ScanDetailsPane} displaying risk classification,
+ *   rule findings, and optional on-demand Groq AI explanations.
  */
 public class HistoryView extends VBox {
 
@@ -48,6 +50,7 @@ public class HistoryView extends VBox {
 
     private final Button clearHistoryBtn = new Button("Clear History");
     private final Label retentionLabel = new Label();
+    private final Label batchCountPill = new Label("0 scans");
 
     private final Label totalBatchesVal = new Label("0");
     private final Label totalItemsVal = new Label("0");
@@ -57,10 +60,10 @@ public class HistoryView extends VBox {
     private final Label unverifiedVal = new Label("0");
 
     private final VBox emptyStateBox = new VBox(12);
-    private final VBox populatedBox = new VBox(12);
+    private final HBox populatedBox = new HBox(16);
 
     private final ObservableList<BatchSummary> batches = FXCollections.observableArrayList();
-    private final TableView<BatchSummary> batchTable = new TableView<>(batches);
+    private final ListView<BatchSummary> batchListView = new ListView<>(batches);
     private final ResultsTableView inspectorTable = new ResultsTableView();
     private final ScanDetailsPane inspectorDetails;
 
@@ -76,7 +79,7 @@ public class HistoryView extends VBox {
         this.inspectorDetails = new ScanDetailsPane(aiConfiguredSupplier, aiRequester, onOpenSettings);
 
         getStyleClass().add("page-container");
-        setSpacing(14);
+        setSpacing(12);
         setFillWidth(true);
 
         HBox header = buildHeader();
@@ -111,8 +114,9 @@ public class HistoryView extends VBox {
 
         titleBox.getChildren().addAll(title, retentionLabel);
 
-        clearHistoryBtn.setGraphic(SiftIcons.trash(14));
+        clearHistoryBtn.setGraphic(SiftIcons.trash(15));
         clearHistoryBtn.getStyleClass().addAll("btn-danger", "btn-compact");
+        clearHistoryBtn.setMinWidth(Region.USE_PREF_SIZE);
         clearHistoryBtn.setOnAction(e -> confirmAndClear());
 
         header.getChildren().addAll(titleBox, clearHistoryBtn);
@@ -124,28 +128,34 @@ public class HistoryView extends VBox {
                 statChip("Batches", totalBatchesVal, null),
                 statChip("Total Items", totalItemsVal, "stat-value-cyan"),
                 statChip("Low Risk", lowVal, "stat-value-low"),
-                statChip("Medium Risk", mediumVal, "stat-value-medium"),
+                statChip("Medium", mediumVal, "stat-value-medium"),
                 statChip("High Risk", highVal, "stat-value-high"),
                 statChip("Not Verified", unverifiedVal, null)
         );
     }
 
-    private VBox statChip(String title, Label value, String accentClass) {
-        VBox card = new VBox(2);
+    private HBox statChip(String title, Label value, String accentClass) {
+        HBox card = new HBox(8);
         card.getStyleClass().add("stat-tile");
-        card.setPadding(new Insets(10, 14, 10, 14));
+        card.setPadding(new Insets(9, 14, 9, 14));
+        card.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(card, Priority.ALWAYS);
         card.setMaxWidth(Double.MAX_VALUE);
 
         Label l = new Label(title);
         l.getStyleClass().add("stat-label");
+        l.setMinWidth(Region.USE_PREF_SIZE);
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
 
         value.getStyleClass().add("card-title");
+        value.setMinWidth(Region.USE_PREF_SIZE);
         if (accentClass != null) {
             value.getStyleClass().add(accentClass);
         }
 
-        card.getChildren().addAll(l, value);
+        card.getChildren().addAll(l, spacer, value);
         return card;
     }
 
@@ -154,22 +164,22 @@ public class HistoryView extends VBox {
         emptyStateBox.setAlignment(Pos.CENTER);
         emptyStateBox.setPadding(new Insets(36));
 
-        ImageView mascot = SiftAssets.createMascotView(112);
+        ImageView mascot = SiftAssets.createMascotView(118);
 
         Label heading = new Label("No scan history in this session yet");
         heading.getStyleClass().add("page-title");
 
         Label copy = new Label(
-                "Completed and cancelled batches are recorded automatically in memory while SIFT is running. "
+                "Completed and cancelled scans are recorded automatically in memory while SIFT is running. "
                         + "Start a URL, message, or CSV scan to inspect results here."
         );
         copy.getStyleClass().add("body-text");
         copy.setWrapText(true);
-        copy.setMaxWidth(520);
+        copy.setMaxWidth(540);
         copy.setAlignment(Pos.CENTER);
 
         Button startBtn = new Button("Start an Analysis");
-        startBtn.setGraphic(SiftIcons.play(14));
+        startBtn.setGraphic(SiftIcons.play(15));
         startBtn.getStyleClass().add("btn-primary");
         startBtn.setOnAction(e -> {
             if (onStartScan != null) {
@@ -181,108 +191,71 @@ public class HistoryView extends VBox {
     }
 
     private void buildPopulatedWorkspace() {
-        populatedBox.setFillWidth(true);
+        populatedBox.setFillHeight(true);
 
-        // Top card: Recorded batches list
+        // Left column: Clean recorded scans list (+ batch item table only for multi-item CSV batches)
+        VBox leftColumn = new VBox(14);
+        leftColumn.setMinWidth(0);
+        HBox.setHgrow(leftColumn, Priority.ALWAYS);
+
         VBox batchCard = new VBox(0);
         batchCard.getStyleClass().add("table-card");
+        VBox.setVgrow(batchCard, Priority.ALWAYS);
 
-        HBox batchHeader = new HBox(8);
+        HBox batchHeader = new HBox(10);
         batchHeader.setAlignment(Pos.CENTER_LEFT);
-        batchHeader.setPadding(new Insets(12, 16, 10, 16));
-        Label listTitle = new Label("Recorded Batches (Newest First)");
+        batchHeader.setPadding(new Insets(14, 16, 12, 16));
+
+        Node clockIcon = SiftIcons.clock(18);
+        clockIcon.getStyleClass().add("icon-cyan");
+
+        VBox headerText = new VBox(2);
+        HBox.setHgrow(headerText, Priority.ALWAYS);
+        Label listTitle = new Label("Recorded Scans (Newest First)");
         listTitle.getStyleClass().add("card-title");
-        batchHeader.getChildren().add(listTitle);
+        Label listHint = new Label("Click any scan to inspect its details and AI explanation.");
+        listHint.getStyleClass().add("muted-text");
+        listHint.setWrapText(true);
+        headerText.getChildren().addAll(listTitle, listHint);
 
-        configureBatchTable();
-        batchTable.setMinHeight(130);
-        batchTable.setPrefHeight(175);
-        batchTable.setMaxHeight(210);
+        batchCountPill.getStyleClass().add("type-pill");
+        batchCountPill.setMinWidth(Region.USE_PREF_SIZE);
 
-        batchCard.getChildren().addAll(batchHeader, batchTable);
+        batchHeader.getChildren().addAll(clockIcon, headerText, batchCountPill);
 
-        // Bottom split: Selected batch items table + details pane
-        inspectorTable.setHeaderTitle("Selected Batch Results");
+        configureBatchList();
+        VBox.setVgrow(batchListView, Priority.ALWAYS);
+        batchCard.getChildren().addAll(batchHeader, batchListView);
+
+        // Multi-item batch items table (shown cleanly below the list when inspecting CSV batches)
+        inspectorTable.setHeaderTitle("Items in Selected Batch");
         inspectorTable.setMinWidth(0);
-        HBox.setHgrow(inspectorTable, Priority.ALWAYS);
-
-        inspectorDetails.setMinWidth(248);
-        inspectorDetails.setPrefWidth(310);
-        inspectorDetails.setMaxWidth(360);
+        inspectorTable.setMinHeight(220);
+        inspectorTable.setPrefHeight(270);
+        inspectorTable.setVisible(false);
+        inspectorTable.setManaged(false);
+        VBox.setVgrow(inspectorTable, Priority.ALWAYS);
 
         inspectorTable.setOnItemSelected(item -> {
             ScanResult res = inspectorTable.getResultFor(item);
             inspectorDetails.showItem(item, res);
         });
 
-        HBox inspectorSplit = new HBox(14, inspectorTable, inspectorDetails);
-        VBox.setVgrow(inspectorSplit, Priority.ALWAYS);
+        leftColumn.getChildren().addAll(batchCard, inspectorTable);
 
-        populatedBox.getChildren().addAll(batchCard, inspectorSplit);
+        // Right column: Large, full-height Scan Details pane
+        inspectorDetails.setMinWidth(440);
+        inspectorDetails.setPrefWidth(510);
+        inspectorDetails.setMaxWidth(600);
+        inspectorDetails.setMaxHeight(Double.MAX_VALUE);
+
+        populatedBox.getChildren().addAll(leftColumn, inspectorDetails);
     }
 
-    private void configureBatchTable() {
-        batchTable.getStyleClass().add("sift-table");
-        batchTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-
-        TableColumn<BatchSummary, Number> idCol = new TableColumn<>("Batch");
-        idCol.setCellValueFactory(d -> new SimpleLongProperty(d.getValue().batchId()));
-        idCol.setMinWidth(60);
-        idCol.setPrefWidth(68);
-        idCol.setMaxWidth(82);
-
-        TableColumn<BatchSummary, String> timeCol = new TableColumn<>("Time");
-        timeCol.setCellValueFactory(d -> new SimpleStringProperty(TIME_FMT.format(d.getValue().finishedAt())));
-        timeCol.setMinWidth(82);
-        timeCol.setPrefWidth(90);
-        timeCol.setMaxWidth(104);
-
-        TableColumn<BatchSummary, String> typeCol = new TableColumn<>("Input");
-        typeCol.setCellValueFactory(d -> new SimpleStringProperty(describeInputType(d.getValue())));
-        typeCol.setMinWidth(130);
-        typeCol.setPrefWidth(210);
-
-        TableColumn<BatchSummary, Number> countCol = new TableColumn<>("Items");
-        countCol.setCellValueFactory(d -> new SimpleIntegerProperty(d.getValue().totalItems()));
-        countCol.setMinWidth(60);
-        countCol.setPrefWidth(68);
-        countCol.setMaxWidth(82);
-
-        TableColumn<BatchSummary, String> outcomeCol = new TableColumn<>("Outcome");
-        outcomeCol.setCellValueFactory(d -> new SimpleStringProperty(
-                d.getValue().batchCancelled() ? "Cancelled" : "Complete"
-        ));
-        outcomeCol.setCellFactory(col -> new TableCell<>() {
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setGraphic(null);
-                    setText(null);
-                    return;
-                }
-                setText(null);
-                ScanOutcome out = "Cancelled".equals(item) ? ScanOutcome.CANCELLED : ScanOutcome.COMPLETED;
-                setGraphic(SiftBadges.createOutcomeBadge(out));
-            }
-        });
-        outcomeCol.setMinWidth(104);
-        outcomeCol.setPrefWidth(112);
-        outcomeCol.setMaxWidth(128);
-
-        TableColumn<BatchSummary, String> riskCol = new TableColumn<>("Risk Breakdown");
-        riskCol.setCellValueFactory(d -> new SimpleStringProperty(formatBreakdown(d.getValue())));
-        riskCol.setMinWidth(180);
-
-        TableColumn<BatchSummary, String> durCol = new TableColumn<>("Duration");
-        durCol.setCellValueFactory(d -> new SimpleStringProperty(d.getValue().durationMs() + " ms"));
-        durCol.setMinWidth(78);
-        durCol.setPrefWidth(88);
-        durCol.setMaxWidth(104);
-
-        batchTable.getColumns().addAll(List.of(idCol, timeCol, typeCol, countCol, outcomeCol, riskCol, durCol));
-
-        batchTable.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, selected) -> {
+    private void configureBatchList() {
+        batchListView.getStyleClass().add("history-batch-list");
+        batchListView.setCellFactory(lv -> new BatchSummaryCell(lv));
+        batchListView.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, selected) -> {
             inspectSelectedBatch(selected);
         });
     }
@@ -291,21 +264,32 @@ public class HistoryView extends VBox {
         inspectorDetails.beginNewBatch();
         if (selected == null) {
             inspectorTable.clear();
+            setBatchItemsTableVisible(false);
             inspectorDetails.showEmptyState();
             return;
         }
+
+        boolean multiItem = selected.totalItems() > 1;
+        setBatchItemsTableVisible(multiItem);
+
         inspectorTable.setHeaderTitle(
                 "Batch #" + selected.batchId()
                         + " (" + selected.totalItems() + (selected.totalItems() == 1 ? " item" : " items")
                         + ", " + selected.workerPoolSize() + " workers)"
         );
         inspectorTable.loadBatchSummary(selected);
+
         ThreatItem first = inspectorTable.getSelectedItem();
         if (first != null) {
             inspectorDetails.showItem(first, inspectorTable.getResultFor(first));
         } else {
             inspectorDetails.showEmptyState();
         }
+    }
+
+    private void setBatchItemsTableVisible(boolean visible) {
+        inspectorTable.setVisible(visible);
+        inspectorTable.setManaged(visible);
     }
 
     public void refresh() {
@@ -320,7 +304,10 @@ public class HistoryView extends VBox {
         List<BatchSummary> newestFirst = new ArrayList<>(historyService.getHistory());
         Collections.reverse(newestFirst);
 
-        BatchSummary prevSelected = batchTable.getSelectionModel().getSelectedItem();
+        int count = newestFirst.size();
+        batchCountPill.setText(count + (count == 1 ? " scan" : " scans"));
+
+        BatchSummary prevSelected = batchListView.getSelectionModel().getSelectedItem();
         long prevId = prevSelected == null ? -1L : prevSelected.batchId();
 
         batches.setAll(newestFirst);
@@ -334,6 +321,7 @@ public class HistoryView extends VBox {
 
         if (!hasBatches) {
             inspectorTable.clear();
+            setBatchItemsTableVisible(false);
             inspectorDetails.showEmptyState();
             return;
         }
@@ -347,7 +335,7 @@ public class HistoryView extends VBox {
                 }
             }
         }
-        batchTable.getSelectionModel().select(toSelect);
+        batchListView.getSelectionModel().select(toSelect);
         inspectSelectedBatch(toSelect);
     }
 
@@ -358,8 +346,8 @@ public class HistoryView extends VBox {
         }
         for (BatchSummary b : batches) {
             if (b.batchId() == target.batchId()) {
-                batchTable.getSelectionModel().select(b);
-                batchTable.scrollTo(b);
+                batchListView.getSelectionModel().select(b);
+                batchListView.scrollTo(b);
                 inspectSelectedBatch(b);
                 return;
             }
@@ -389,9 +377,93 @@ public class HistoryView extends VBox {
         if (css != null) {
             alert.getDialogPane().getStylesheets().add(css.toExternalForm());
         }
+        if (MainView.isLightThemeActive()) {
+            if (!alert.getDialogPane().getStyleClass().contains("light-theme")) {
+                alert.getDialogPane().getStyleClass().add("light-theme");
+            }
+        } else {
+            alert.getDialogPane().getStyleClass().remove("light-theme");
+        }
     }
 
-    private static String describeInputType(BatchSummary summary) {
+    private static final class BatchSummaryCell extends ListCell<BatchSummary> {
+        private final ListView<BatchSummary> owner;
+
+        BatchSummaryCell(ListView<BatchSummary> owner) {
+            this.owner = owner;
+            setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+            prefWidthProperty().bind(owner.widthProperty().subtract(32));
+            maxWidthProperty().bind(owner.widthProperty().subtract(32));
+        }
+
+        @Override
+        protected void updateItem(BatchSummary summary, boolean empty) {
+            super.updateItem(summary, empty);
+            if (empty || summary == null) {
+                setText(null);
+                setGraphic(null);
+                return;
+            }
+
+            setText(null);
+
+            RiskLevel leadRisk = HomeView.summarizeLeadRisk(summary);
+            Node icon = SiftBadges.createRiskIcon(leadRisk, 20);
+
+            VBox textCol = new VBox(4);
+            textCol.setMinWidth(0);
+            HBox.setHgrow(textCol, Priority.ALWAYS);
+
+            Label title = new Label(describeBatchHeading(summary));
+            title.getStyleClass().add("section-heading");
+            title.setMinWidth(0);
+            title.setMaxWidth(Double.MAX_VALUE);
+
+            String metaText = "Batch #" + summary.batchId()
+                    + "  |  " + TIME_FMT.format(summary.finishedAt())
+                    + "  |  " + summary.totalItems() + (summary.totalItems() == 1 ? " item" : " items")
+                    + "  |  " + summary.durationMs() + " ms";
+            if (summary.totalItems() > 1) {
+                metaText += "  |  " + formatBreakdown(summary);
+            }
+            Label meta = new Label(metaText);
+            meta.getStyleClass().add("muted-text");
+            meta.setMinWidth(0);
+            meta.setMaxWidth(Double.MAX_VALUE);
+
+            textCol.getChildren().addAll(title, meta);
+
+            HBox badges = new HBox(8);
+            badges.setAlignment(Pos.CENTER_RIGHT);
+            badges.setMinWidth(Region.USE_PREF_SIZE);
+
+            if (summary.totalItems() == 1 && !summary.results().isEmpty()) {
+                ScanResult only = summary.results().get(0);
+                RiskLevel risk = only.getRisk() == null ? RiskLevel.NOT_VERIFIED : only.getRisk();
+                ScanOutcome outcome = only.getOutcome() == null ? ScanOutcome.FAILED : only.getOutcome();
+                badges.getChildren().add(SiftBadges.createRiskBadge(risk));
+                if (outcome != ScanOutcome.COMPLETED) {
+                    badges.getChildren().add(SiftBadges.createOutcomeBadge(outcome));
+                }
+            } else {
+                Label countBadge = new Label(summary.totalItems() + " rows");
+                countBadge.getStyleClass().add("type-pill");
+                ScanOutcome batchOut = summary.batchCancelled() ? ScanOutcome.CANCELLED : ScanOutcome.COMPLETED;
+                badges.getChildren().addAll(countBadge, SiftBadges.createOutcomeBadge(batchOut));
+            }
+
+            HBox card = new HBox(12, icon, textCol, badges);
+            card.setAlignment(Pos.CENTER_LEFT);
+            card.getStyleClass().add("history-batch-card");
+            card.setMinWidth(0);
+            card.prefWidthProperty().bind(owner.widthProperty().subtract(34));
+            card.maxWidthProperty().bind(owner.widthProperty().subtract(34));
+
+            setGraphic(card);
+        }
+    }
+
+    private static String describeBatchHeading(BatchSummary summary) {
         if (summary.results().isEmpty()) {
             return "Empty batch";
         }
@@ -400,12 +472,15 @@ public class HistoryView extends VBox {
             String type = only.getItem().getType().name();
             String text = only.getItem().getContent();
             if (text == null || text.isBlank()) {
-                return type;
+                return type + " scan";
             }
-            String trimmed = text.length() > 36 ? text.substring(0, 33) + "..." : text;
-            return type + ": " + trimmed;
+            String oneLine = text.replaceAll("\\s+", " ").trim();
+            if (oneLine.length() > 54) {
+                oneLine = oneLine.substring(0, 51) + "...";
+            }
+            return type + ": " + oneLine;
         }
-        return "CSV Batch (" + summary.totalItems() + " rows)";
+        return "CSV Batch Scan (" + summary.totalItems() + " items)";
     }
 
     private static String formatBreakdown(BatchSummary s) {

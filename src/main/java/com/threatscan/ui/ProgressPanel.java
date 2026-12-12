@@ -1,5 +1,6 @@
 package com.threatscan.ui;
 
+import com.threatscan.model.BatchSummary;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -68,6 +69,15 @@ public class ProgressPanel extends VBox {
             int pct = (int) Math.round((100.0 * safeDone) / safeTotal);
             countLabel.setText(safeDone + " of " + safeTotal + " completed (" + remaining + " remaining, " + pct + "%)");
         }
+    }
+
+    /**
+     * Displays accurate final progress and outcome counts for a completed, partially failed,
+     * or cancelled batch without misreporting cancelled batches as 100% completed.
+     */
+    public void setFinishedSummary(BatchSummary summary) {
+        progressBar.setProgress(ScanUiState.progressBarValue(summary));
+        countLabel.setText(ScanUiState.formatProgressCountLabel(summary));
     }
 
     public void setIndeterminate(String status) {

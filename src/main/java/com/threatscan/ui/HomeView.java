@@ -2,7 +2,6 @@ package com.threatscan.ui;
 
 import com.threatscan.model.BatchSummary;
 import com.threatscan.model.RiskLevel;
-import com.threatscan.model.ScanOutcome;
 import com.threatscan.model.ScanResult;
 import com.threatscan.service.ScanHistoryService;
 import javafx.geometry.Insets;
@@ -34,7 +33,7 @@ public class HomeView extends ScrollPane {
             DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
 
     private final Label sessionSummaryLabel = new Label("Local rule engine active.");
-    private final Label aiStatusChip = new Label("Gemini AI: Optional");
+    private final Label aiStatusChip = new Label("Groq AI: Optional");
     private final VBox recentList = new VBox(8);
 
     private final Runnable onStartAnalyze;
@@ -67,7 +66,7 @@ public class HomeView extends ScrollPane {
 
         VBox container = new VBox(18);
         container.getStyleClass().add("page-container");
-        container.setMaxWidth(1160);
+        container.setMaxWidth(1220);
 
         container.getChildren().addAll(
                 buildHeroStage(),
@@ -89,6 +88,10 @@ public class HomeView extends ScrollPane {
         HBox.setHgrow(left, Priority.ALWAYS);
 
         ImageView logo = SiftAssets.createLogoView(46);
+        HBox logoWrap = new HBox(logo);
+        logoWrap.getStyleClass().add("brand-logo-wrap");
+        logoWrap.setAlignment(Pos.CENTER_LEFT);
+        logoWrap.setMaxWidth(Region.USE_PREF_SIZE);
 
         Label tagline = new Label("Scan. Understand. Stay Safe.");
         tagline.getStyleClass().add("hero-tagline");
@@ -104,7 +107,7 @@ public class HomeView extends ScrollPane {
 
         Label desc = new Label(
                 "Check a URL, paste a suspicious message, or upload a CSV batch to scan concurrently on your device. "
-                        + "Local rules explain every warning clearly, with optional Gemini AI explanations on demand."
+                        + "Local rules explain every warning clearly, with optional Groq AI explanations on demand."
         );
         desc.getStyleClass().add("body-text");
         desc.setWrapText(true);
@@ -134,7 +137,7 @@ public class HomeView extends ScrollPane {
         actions.setAlignment(Pos.CENTER_LEFT);
         VBox.setMargin(actions, new Insets(8, 0, 0, 0));
 
-        left.getChildren().addAll(logo, tagline, headlineRow, desc, actions);
+        left.getChildren().addAll(logoWrap, tagline, headlineRow, desc, actions);
 
         // Mascot perched naturally with friendly speech bubble
         ImageView mascot = SiftAssets.createMascotView(156);
@@ -229,9 +232,9 @@ public class HomeView extends ScrollPane {
 
         // Right column: Risk Levels guide + Real Recent Scans
         VBox rightCol = new VBox(16);
-        rightCol.setMinWidth(264);
-        rightCol.setPrefWidth(316);
-        rightCol.setMaxWidth(342);
+        rightCol.setMinWidth(310);
+        rightCol.setPrefWidth(356);
+        rightCol.setMaxWidth(388);
 
         rightCol.getChildren().addAll(
                 AnalyzeView.createRiskLegendCard(),
@@ -317,7 +320,7 @@ public class HomeView extends ScrollPane {
             boolean aiConfigured,
             int workerCount
     ) {
-        aiStatusChip.setText(aiConfigured ? "Gemini AI: Ready" : "Gemini AI: Optional");
+        aiStatusChip.setText(aiConfigured ? "Groq AI: Ready" : "Groq AI: Optional");
 
         if (stats == null || stats.totalBatchesRecorded() == 0) {
             sessionSummaryLabel.setText(

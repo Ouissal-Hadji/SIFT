@@ -46,6 +46,10 @@ public class AboutView extends ScrollPane {
         HBox.setHgrow(text, Priority.ALWAYS);
 
         ImageView logo = SiftAssets.createLogoView(46);
+        HBox logoWrap = new HBox(logo);
+        logoWrap.getStyleClass().add("brand-logo-wrap");
+        logoWrap.setAlignment(Pos.CENTER_LEFT);
+        logoWrap.setMaxWidth(Region.USE_PREF_SIZE);
 
         Label tagline = new Label("Scan. Understand. Stay Safe.");
         tagline.getStyleClass().add("hero-tagline");
@@ -55,13 +59,13 @@ public class AboutView extends ScrollPane {
 
         Label summary = new Label(
                 "SIFT inspects website URLs, pasted messages, and CSV batches locally using deterministic Java detection rules "
-                        + "and a bounded multi-threaded engine. Optional Gemini AI explanations can be requested on demand "
+                        + "and a bounded multi-threaded engine. Optional Groq AI explanations can be requested on demand "
                         + "without overriding rule classifications."
         );
         summary.getStyleClass().add("body-text");
         summary.setWrapText(true);
 
-        text.getChildren().addAll(logo, tagline, version, summary);
+        text.getChildren().addAll(logoWrap, tagline, version, summary);
 
         ImageView mascot = SiftAssets.createMascotView(118);
         card.getChildren().addAll(text, mascot);
@@ -83,8 +87,8 @@ public class AboutView extends ScrollPane {
                         "Items that fail validation, time out, or are cancelled are never reported as Low Risk. They are marked Not Verified with their exact terminal outcome."),
                 infoRow("Concurrent CSV Processing",
                         "Large CSV files are processed concurrently across a bounded ThreadPoolExecutor with semaphore admission control, per-item timeouts, and non-blocking cancellation."),
-                infoRow("Optional Gemini AI",
-                        "When configured in Settings, Gemini AI provides plain-language explanations and next steps on demand from matched local rule indicators.")
+                infoRow("Optional Groq AI",
+                        "When configured in Settings, Groq AI provides plain-language explanations and next steps on demand from matched local rule indicators.")
         );
         return card;
     }
@@ -118,7 +122,7 @@ public class AboutView extends ScrollPane {
 
         VBox roles = new VBox(8,
                 roleRow("P1", "User Interface", "JavaFX desktop workspace, navigation, live progress, cancellation controls, results tables, and SIFT visual design."),
-                roleRow("P2", "Core Architecture, Concurrency & AI", "Shared models, bounded concurrent AnalysisService, ScanHistoryService, AnalysisController, benchmarks, and optional Gemini AI integration."),
+                roleRow("P2", "Core Architecture, Concurrency & AI", "Shared models, bounded concurrent AnalysisService, ScanHistoryService, AnalysisController, benchmarks, and optional Groq AI integration."),
                 roleRow("P3", "Validation & CSV Parsing", "InputValidator, CsvParserService (UTF-8, comma/semicolon delimiters, invalid-row preservation), and custom exceptions."),
                 roleRow("P4", "Detection Engine", "Thread-safe RuleBasedAnalyzer, UrlRules, MessageRules, and ScoreMapper with deterministic rule scoring.")
         );

@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Sprint 2 Phase 4 benchmark suite for ACTUAL local {@link RuleBasedAnalyzer} performance.
  *
  * Strictly separated from {@link SimulatedLatencyBenchmarkTest}:
- * - Uses only deterministic, local, in-memory rule evaluation (zero Gemini AI, network, or disk I/O).
+ * - Uses only deterministic, local, in-memory rule evaluation (zero Groq AI, network, or disk I/O).
  * - Required matrix: dataset sizes 50, 250, 1,000, and 5,000 across DirectSeq and AnalysisService
  *   worker counts 1, 2, 4, and 8, plus a 5,000-item bounded queue-capacity sweep (16, 64, 256).
  * - Optional stress test: 20,000-item batch reported separately from required benchmark sizes.
@@ -305,7 +305,7 @@ class RuleEngineBenchmarkTest {
         StringBuilder md = new StringBuilder();
         md.append(BenchmarkSupport.formatEnvironmentMetadata(
                 "Actual Rule-Based Engine Benchmark (`RuleBasedAnalyzer`)",
-                "Measures real local `RuleBasedAnalyzer` execution on deterministic mixed URL/MESSAGE batches (50% URL, 50% MESSAGE; 90% valid LOW/MEDIUM/HIGH + 10% invalid FAILED/NOT_VERIFIED). Zero network, zero Gemini AI, zero disk I/O during timed runs. Strictly separate from simulated-latency experiments.",
+                "Measures real local `RuleBasedAnalyzer` execution on deterministic mixed URL/MESSAGE batches (50% URL, 50% MESSAGE; 90% valid LOW/MEDIUM/HIGH + 10% invalid FAILED/NOT_VERIFIED). Zero network, zero Groq AI, zero disk I/O during timed runs. Strictly separate from simulated-latency experiments.",
                 warmupRuns,
                 measuredTrials,
                 PER_ITEM_TIMEOUT_MS,

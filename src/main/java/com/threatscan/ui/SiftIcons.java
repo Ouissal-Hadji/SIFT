@@ -55,6 +55,10 @@ public final class SiftIcons {
             "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.4l3.8 2.2-1 1.7L11 13.5V7h2z";
     private static final String PATH_ARROW_RIGHT =
             "M5 11h11.17l-4.58-4.59L13 5l7 7-7 7-1.41-1.41L16.17 13H5v-2z";
+    private static final String PATH_SUN =
+            "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5h-1v3h2V2h-1zm0 17h-1v3h2v-3h-1zM2 11v2h3v-2H2zm17 0v2h3v-2h-3zM4.93 5.64l2.12 2.12 1.41-1.41-2.12-2.12-1.41 1.41zm12.73 12.73l2.12 2.12 1.41-1.41-2.12-2.12-1.41 1.41zM19.07 5.64l-1.41-1.41-2.12 2.12 1.41 1.41 2.12-2.12zM6.34 18.36l-1.41-1.41-2.12 2.12 1.41 1.41 2.12-2.12z";
+    private static final String PATH_MOON =
+            "M12.3 3a9 9 0 1 0 8.7 11.4A7 7 0 0 1 12.3 3z";
 
     private SiftIcons() {
     }
@@ -81,6 +85,8 @@ public final class SiftIcons {
     public static Node trash(double size)       { return icon(PATH_TRASH, size, "sift-icon"); }
     public static Node clock(double size)       { return icon(PATH_CLOCK, size, "sift-icon"); }
     public static Node arrowRight(double size)  { return icon(PATH_ARROW_RIGHT, size, "sift-icon"); }
+    public static Node sun(double size)         { return icon(PATH_SUN, size, "sift-icon"); }
+    public static Node moon(double size)        { return icon(PATH_MOON, size, "sift-icon"); }
 
     public static Region icon(String pathData, double size, String... styleClasses) {
         SVGPath svg = new SVGPath();

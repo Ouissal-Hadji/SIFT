@@ -874,7 +874,7 @@ class AnalysisServiceConcurrencyTest {
                     Thread.sleep(5_000L);
                     return ScanResult.done(item, 0, RiskLevel.LOW, List.of("ok"));
                 } catch (InterruptedException e) {
-                    // Preserve interrupt status on exit (same as HybridThreatAnalyzer / GeminiAiService)
+                    // Preserve interrupt status on exit (same as HybridThreatAnalyzer / GroqAiService)
                     Thread.currentThread().interrupt();
                     throw new AnalysisException("Cancelled", e);
                 }

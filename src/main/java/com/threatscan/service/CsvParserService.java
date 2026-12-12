@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import com.threatscan.exception.CsvFormatException;
 import com.threatscan.exception.InvalidInputException;
@@ -17,7 +18,32 @@ import com.threatscan.model.ThreatItem;
 
 public class CsvParserService {
 
+    static final int CANCEL_CHECK_INTERVAL = 256;
+
     public ParseResult parse(File file) throws CsvFormatException {
+        return parseInternal(file, null);
+    }
+
+    /**
+     * Parses a CSV file while periodically observing a cancellation signal (every 256 lines).
+     * When cancelled, reading stops promptly and an empty {@link ParseResult#cancelled()} is
+     * returned so partial rows are never submitted for analysis.
+     */
+    public ParseResult parse(File file, BooleanSupplier isCancelled) throws CsvFormatException {
+        if (isCancelRequested(isCancelled)) {
+            return ParseResult.cancelled();
+        }
+        // Preserve backward compatibility for subclasses that override only parse(File).
+        if (getClass() != CsvParserService.class) {
+            return parse(file);
+        }
+        return parseInternal(file, isCancelled);
+    }
+
+    private ParseResult parseInternal(File file, BooleanSupplier cancelSignal) throws CsvFormatException {
+        if (isCancelRequested(cancelSignal)) {
+            return ParseResult.cancelled();
+        }
         if (file == null || !file.exists()) {
             throw new CsvFormatException("File not found.");
         }
@@ -41,6 +67,9 @@ public class CsvParserService {
 
             while ((line = reader.readLine()) != null) {
                 lineNo++;
+                if (lineNo % CANCEL_CHECK_INTERVAL == 0 && isCancelRequested(cancelSignal)) {
+                    return ParseResult.cancelled();
+                }
                 if (line.startsWith("\uFEFF")) {
                     line = line.substring(1);
                 }
@@ -120,6 +149,10 @@ public class CsvParserService {
                 items.add(new ThreatItem(nextValidId++, type, content));
             }
 
+            if (isCancelRequested(cancelSignal)) {
+                return ParseResult.cancelled();
+            }
+
             if (!headerSeen) {
                 throw new CsvFormatException("File is empty.");
             }
@@ -135,6 +168,11 @@ public class CsvParserService {
         }
 
         return new ParseResult(items, errors, invalidResults);
+    }
+
+    private static boolean isCancelRequested(BooleanSupplier cancelSignal) {
+        return (cancelSignal != null && cancelSignal.getAsBoolean())
+                || Thread.currentThread().isInterrupted();
     }
 
     private record PendingInvalid(InputType type, String content, String reason) {}

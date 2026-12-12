@@ -8,18 +8,18 @@ import com.threatscan.model.ThreatItem;
 import java.util.List;
 
 /**
- * Standalone AI Analyzer using the Gemini API.
+ * Standalone AI Analyzer using the Groq API.
  * Fails gracefully with AnalysisException if AI is unavailable.
  */
 public final class AiAnalyzer implements ThreatAnalyzer {
 
-    private final GeminiAiService aiService;
+    private final GroqAiService aiService;
 
     public AiAnalyzer() {
-        this(GeminiAiService.getInstance());
+        this(GroqAiService.getInstance());
     }
 
-    public AiAnalyzer(GeminiAiService aiService) {
+    public AiAnalyzer(GroqAiService aiService) {
         this.aiService = aiService;
     }
 
@@ -33,10 +33,10 @@ public final class AiAnalyzer implements ThreatAnalyzer {
         }
 
         if (!aiService.isConfigured()) {
-            throw new AnalysisException("Gemini AI API key is not configured");
+            throw new AnalysisException("Groq AI API key is not configured");
         }
 
-        GeminiAiService.AiAssessment assessment = aiService.assess(
+        GroqAiService.AiAssessment assessment = aiService.assess(
                 item.getType(),
                 item.getContent(),
                 0,
@@ -61,7 +61,7 @@ public final class AiAnalyzer implements ThreatAnalyzer {
                 item,
                 score,
                 assessment.risk(),
-                List.of("Gemini AI Analysis: " + assessment.explanation())
+                List.of("Groq AI Analysis: " + assessment.explanation())
         );
     }
 }

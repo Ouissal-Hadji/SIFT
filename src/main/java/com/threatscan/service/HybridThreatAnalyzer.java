@@ -12,7 +12,7 @@ import java.util.logging.Logger;
 
 /**
  * Hybrid analyzer combining rule-based detection as primary assessment
- * with Gemini AI as a secondary assessment.
+ * with Groq AI as a secondary assessment.
  *
  * Fails gracefully if unavailable and serves as a secondary assessment.
  */
@@ -20,13 +20,13 @@ public final class HybridThreatAnalyzer implements ThreatAnalyzer {
     private static final Logger LOG = Logger.getLogger(HybridThreatAnalyzer.class.getName());
 
     private final ThreatAnalyzer primaryAnalyzer;
-    private final GeminiAiService aiService;
+    private final GroqAiService aiService;
 
     public HybridThreatAnalyzer() {
-        this(new RuleBasedAnalyzer(), GeminiAiService.getInstance());
+        this(new RuleBasedAnalyzer(), GroqAiService.getInstance());
     }
 
-    public HybridThreatAnalyzer(ThreatAnalyzer primaryAnalyzer, GeminiAiService aiService) {
+    public HybridThreatAnalyzer(ThreatAnalyzer primaryAnalyzer, GroqAiService aiService) {
         this.primaryAnalyzer = primaryAnalyzer;
         this.aiService = aiService;
     }
@@ -46,13 +46,13 @@ public final class HybridThreatAnalyzer implements ThreatAnalyzer {
             return ruleResult;
         }
 
-        // 2. Secondary assessment (Gemini AI)
+        // 2. Secondary assessment (Groq AI)
         if (!aiService.isConfigured()) {
             return ruleResult;
         }
 
         try {
-            GeminiAiService.AiAssessment ai = aiService.assess(
+            GroqAiService.AiAssessment ai = aiService.assess(
                     item.getType(),
                     item.getContent(),
                     ruleResult.getScore(),
@@ -85,7 +85,7 @@ public final class HybridThreatAnalyzer implements ThreatAnalyzer {
             if (Thread.currentThread().isInterrupted()) {
                 throw new AnalysisException("Cancelled", e);
             }
-            LOG.log(Level.FINE, "Gemini secondary assessment unavailable: " + e.getMessage());
+            LOG.log(Level.FINE, "Groq secondary assessment unavailable: " + e.getMessage());
         }
 
         return ruleResult;

@@ -10,7 +10,7 @@ import com.threatscan.model.ScanResult;
 import com.threatscan.model.ThreatItem;
 import com.threatscan.service.AnalysisService;
 import com.threatscan.service.CsvParserService;
-import com.threatscan.service.GeminiAiService;
+import com.threatscan.service.GroqAiService;
 import com.threatscan.service.InputValidator;
 import com.threatscan.service.ProgressListener;
 import com.threatscan.service.RuleBasedAnalyzer;
@@ -20,10 +20,14 @@ import javafx.application.Platform;
 
 import java.io.File;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,12 +55,12 @@ public class AnalysisController {
     private static final int AI_POOL_SIZE = 2;
     private static final int AI_QUEUE_CAPACITY = 32;
 
-    private final ProgressListener ui;
+    private final UiListener ui;
     private final Executor uiExecutor;
     private final CsvParserService csvParser;
     private final AnalysisService service;
     private final ScanHistoryService historyService;
-    private final GeminiAiService aiService;
+    private final GroqAiService aiService;
 
     // Single atomic state representing both busy status (non-null) and the active batch's cancel token.
     private final AtomicReference<AtomicBoolean> activeCancelFlag = new AtomicReference<>(null);
@@ -87,10 +91,21 @@ public class AnalysisController {
         this(listener, uiExecutor, analyzer, csvParser, config, historyService, null);
     }
 
-    /** Package-private constructor allowing test injection of GeminiAiService. */
+    /** Package-private constructor allowing test injection of GroqAiService. */
     AnalysisController(ProgressListener listener, Executor uiExecutor,
             ThreatAnalyzer analyzer, CsvParserService csvParser,
-            BatchConfig config, ScanHistoryService historyService, GeminiAiService aiService) {
+            BatchConfig config, ScanHistoryService historyService, GroqAiService aiService) {
+        this(listener, uiExecutor, analyzer, csvParser, config, historyService, aiService,
+                UiListener.DEFAULT_MAX_BUFFERED_RESULTS,
+                UiListener.DEFAULT_MAX_PENDING_STARTED,
+                UiListener.DEFAULT_MAX_ITEMS_PER_PULSE);
+    }
+
+    /** Package-private constructor allowing deterministic testing of coalescing and backpressure bounds. */
+    AnalysisController(ProgressListener listener, Executor uiExecutor,
+            ThreatAnalyzer analyzer, CsvParserService csvParser,
+            BatchConfig config, ScanHistoryService historyService, GroqAiService aiService,
+            int maxBufferedUiResults, int maxPendingUiStarted, int maxUiItemsPerPulse) {
         Objects.requireNonNull(listener, "listener");
         Objects.requireNonNull(uiExecutor, "uiExecutor");
         Objects.requireNonNull(analyzer, "analyzer");
@@ -99,7 +114,14 @@ public class AnalysisController {
         Objects.requireNonNull(historyService, "historyService");
 
         this.uiExecutor = uiExecutor;
-        this.ui = new UiListener(listener, uiExecutor, droppedUiCallbacks);
+        this.ui = new UiListener(
+                listener,
+                uiExecutor,
+                droppedUiCallbacks,
+                maxBufferedUiResults,
+                maxPendingUiStarted,
+                maxUiItemsPerPulse
+        );
         this.csvParser = csvParser;
         this.service = new AnalysisService(analyzer, config);
         this.historyService = historyService;
@@ -136,9 +158,14 @@ public class AnalysisController {
             }
             ParseResult parsed;
             try {
-                parsed = csvParser.parse(file);
+                parsed = csvParser.parse(file, cancelFlag::get);
             } catch (CsvFormatException e) {
                 ui.onError(e.getMessage());
+                return;
+            }
+
+            if (parsed.isCancelled()) {
+                finishCancelledWithoutItems();
                 return;
             }
 
@@ -178,6 +205,12 @@ public class AnalysisController {
 
             List<ThreatItem> immutableAllItems = List.copyOf(allItems);
             Instant startedAt = Instant.now();
+
+            if (cancelFlag.get()) {
+                finishCancelledBeforeAnalysis(validItems, displayInvalidResults, immutableAllItems, startedAt);
+                return;
+            }
+
             ui.onBatchStarted(immutableAllItems);
 
             for (ScanResult r : displayInvalidResults) {
@@ -186,6 +219,29 @@ public class AnalysisController {
             ui.onProgress(displayInvalidResults.size(), immutableAllItems.size());
 
             if (!validItems.isEmpty()) {
+                if (cancelFlag.get()) {
+                    List<ScanResult> combinedResults = new ArrayList<>(immutableAllItems.size());
+                    for (ThreatItem item : validItems) {
+                        ScanResult cancelled = ScanResult.cancelled(item);
+                        combinedResults.add(cancelled);
+                        ui.onItemCompleted(cancelled);
+                    }
+                    combinedResults.addAll(displayInvalidResults);
+                    ui.onProgress(immutableAllItems.size(), immutableAllItems.size());
+
+                    BatchSummary combinedSummary = BatchSummary.fromResults(
+                            historyBatchId.incrementAndGet(),
+                            startedAt,
+                            Instant.now(),
+                            service.getConfig().workerCount(),
+                            true,
+                            combinedResults
+                    );
+                    historyService.record(combinedSummary);
+                    ui.onBatchFinished(combinedSummary);
+                    return;
+                }
+
                 int invalidCount = displayInvalidResults.size();
                 int totalCount = immutableAllItems.size();
                 BatchSummary validSummary = service.analyzeAndSummarize(
@@ -232,7 +288,7 @@ public class AnalysisController {
     }
 
     public void explainWithAi(ThreatItem item, ScanResult result,
-            Consumer<GeminiAiService.DetailedAiResponse> callback) {
+            Consumer<GroqAiService.DetailedAiResponse> callback) {
         if (callback == null) {
             return;
         }
@@ -243,7 +299,7 @@ public class AnalysisController {
         try {
             aiExecutor.execute(() -> {
                 try {
-                    GeminiAiService.DetailedAiResponse resp = resolveAiService().explainProblemAndSolution(
+                    GroqAiService.DetailedAiResponse resp = resolveAiService().explainProblemAndSolution(
                             item.getType(),
                             item.getContent(),
                             result.getScore(),
@@ -292,6 +348,7 @@ public class AnalysisController {
      */
     public void shutdown() {
         shutdownRequested.set(true);
+        ui.onControllerShutdown();
         cancel();
         service.shutdown();
         worker.shutdown();
@@ -314,9 +371,17 @@ public class AnalysisController {
         return workerDone && serviceDone && aiDone;
     }
 
-    // Package-private observability hook for tests
+    // Package-private observability hooks for tests
     long getDroppedUiCallbackCount() {
         return droppedUiCallbacks.get();
+    }
+
+    long getUiDispatchCount() {
+        return ui.getDispatchCount();
+    }
+
+    int getPeakBufferedUiResults() {
+        return ui.getPeakBufferedCompleted();
     }
 
     // ---------------------------------------------------------------- internals
@@ -324,6 +389,10 @@ public class AnalysisController {
     private void start(List<ThreatItem> items, AtomicBoolean cancelFlag) {
         List<ThreatItem> snapshot = List.copyOf(items);
         Instant startedAt = Instant.now();
+        if (cancelFlag.get()) {
+            finishCancelledBeforeAnalysis(snapshot, List.of(), snapshot, startedAt);
+            return;
+        }
         ui.onBatchStarted(snapshot);
         BatchSummary rawSummary = service.analyzeAndSummarize(
                 snapshot,
@@ -340,6 +409,41 @@ public class AnalysisController {
         );
         historyService.record(recordedSummary);
         ui.onBatchFinished(recordedSummary);
+    }
+
+    /**
+     * Finalizes a parsed batch directly as cancelled without submitting items to
+     * {@link AnalysisService} when cancellation arrived just after parsing completed.
+     */
+    private void finishCancelledBeforeAnalysis(
+            List<ThreatItem> validItems,
+            List<ScanResult> displayInvalidResults,
+            List<ThreatItem> immutableAllItems,
+            Instant startedAt
+    ) {
+        ui.onBatchStarted(immutableAllItems);
+        List<ScanResult> combinedResults = new ArrayList<>(immutableAllItems.size());
+        for (ThreatItem item : validItems) {
+            ScanResult cancelled = ScanResult.cancelled(item);
+            combinedResults.add(cancelled);
+            ui.onItemCompleted(cancelled);
+        }
+        for (ScanResult invalid : displayInvalidResults) {
+            combinedResults.add(invalid);
+            ui.onItemCompleted(invalid);
+        }
+        ui.onProgress(immutableAllItems.size(), immutableAllItems.size());
+
+        BatchSummary summary = BatchSummary.fromResults(
+                historyBatchId.incrementAndGet(),
+                startedAt,
+                Instant.now(),
+                service.getConfig().workerCount(),
+                true,
+                combinedResults
+        );
+        historyService.record(summary);
+        ui.onBatchFinished(summary);
     }
 
     /**
@@ -387,8 +491,8 @@ public class AnalysisController {
         }
     }
 
-    private GeminiAiService resolveAiService() {
-        return aiService != null ? aiService : GeminiAiService.getInstance();
+    private GroqAiService resolveAiService() {
+        return aiService != null ? aiService : GroqAiService.getInstance();
     }
 
     private void dispatchToUi(String eventName, Runnable runnable) {
@@ -498,77 +602,523 @@ public class AnalysisController {
     }
 
     /**
-     * Forwards every callback through the UI executor (FIFO: the order is kept).
-     * Handles rejected/failing UI-executor submissions consistently without breaking backend cleanup.
+     * Bounded, single-flight coalescing UI dispatcher.
+     *
+     * Prevents high-throughput batches from flooding the JavaFX Application Thread with
+     * 3*N individual {@code Platform.runLater} submissions while guaranteeing:
+     * <ul>
+     *   <li>Strict FIFO barrier ordering: {@code onBatchStarted -> item updates -> onBatchFinished}.</li>
+     *   <li>Progress coalescing: intermediate {@code onProgress} updates collapse into one monotonic
+     *       update per drain pulse.</li>
+     *   <li>Bounded memory without silently dropping final {@code ScanResult}s: completed results
+     *       apply smooth producer backpressure at {@code maxBufferedResults}, while transient
+     *       {@code onItemStarted} hints stay capped at {@code maxPendingStarted}.</li>
+     *   <li>Chunked UI yielding: at most {@code maxItemsPerPulse} item updates run per UI executor
+     *       task so JavaFX remains responsive to mouse clicks and frame rendering between pulses.</li>
+     *   <li>Zero target callbacks or {@code ui.execute} calls invoked while holding {@code stateLock}.</li>
+     * </ul>
      */
     private static final class UiListener implements ProgressListener {
+        static final int DEFAULT_MAX_BUFFERED_RESULTS = 2048;
+        static final int DEFAULT_MAX_PENDING_STARTED = 256;
+        static final int DEFAULT_MAX_ITEMS_PER_PULSE = 128;
+        static final int DEFAULT_MAX_PENDING_WARNINGS = 64;
+        private static final long BACKPRESSURE_WAIT_MS = 25L;
+
+        private sealed interface UiEvent permits BatchStartedEvent, ItemEpoch, WarningBucket, ErrorEvent, BatchFinishedEvent {}
+
+        private record BatchStartedEvent(List<ThreatItem> items) implements UiEvent {}
+
+        private record ErrorEvent(String message) implements UiEvent {}
+
+        private record BatchFinishedEvent(BatchSummary summary, boolean hasSummary) implements UiEvent {}
+
+        private static final class WarningBucket implements UiEvent {
+            final Deque<String> messages = new ArrayDeque<>();
+            int suppressedCount = 0;
+        }
+
+        private static final class ItemEpoch implements UiEvent {
+            final Deque<ThreatItem> started = new ArrayDeque<>();
+            final Deque<ScanResult> completed = new ArrayDeque<>();
+            boolean hasProgress = false;
+            int latestDone = 0;
+            int latestTotal = 0;
+            int lastDeliveredDone = -1;
+        }
+
         private final ProgressListener target;
         private final Executor ui;
         private final AtomicLong droppedCounter;
+        private final AtomicLong dispatchCount = new AtomicLong(0);
+        private final int maxBufferedResults;
+        private final int maxPendingStarted;
+        private final int maxItemsPerPulse;
+        private final int maxPendingWarnings;
 
-        UiListener(ProgressListener target, Executor ui, AtomicLong droppedCounter) {
+        private final Object stateLock = new Object();
+        private final Deque<UiEvent> events = new ArrayDeque<>();
+        private ItemEpoch openEpoch;
+        private WarningBucket openWarnings;
+        private int bufferedCompleted = 0;
+        private int peakBufferedCompleted = 0;
+        private boolean flushScheduled = false;
+        private boolean bypassBackpressure = false;
+        private boolean uiExecutorBroken = false;
+        private volatile Thread activeDrainThread;
+
+        private final ThreadLocal<Boolean> inDrain = ThreadLocal.withInitial(() -> Boolean.FALSE);
+        private final ThreadLocal<Boolean> reenteredDrain = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+        UiListener(
+                ProgressListener target,
+                Executor ui,
+                AtomicLong droppedCounter,
+                int maxBufferedResults,
+                int maxPendingStarted,
+                int maxItemsPerPulse
+        ) {
             this.target = target;
             this.ui = ui;
             this.droppedCounter = droppedCounter;
+            this.maxBufferedResults = Math.max(1, maxBufferedResults);
+            this.maxPendingStarted = Math.max(1, maxPendingStarted);
+            this.maxItemsPerPulse = Math.max(1, maxItemsPerPulse);
+            this.maxPendingWarnings = DEFAULT_MAX_PENDING_WARNINGS;
         }
 
-        private void dispatch(String eventName, Runnable targetAction) {
-            try {
-                ui.execute(() -> {
-                    try {
-                        targetAction.run();
-                    } catch (RuntimeException e) {
-                        LOG.log(Level.WARNING, "UI callback " + eventName + " failed", e);
-                    }
-                });
-            } catch (RejectedExecutionException rejected) {
-                droppedCounter.incrementAndGet();
-                LOG.log(Level.WARNING, "UI executor rejected " + eventName + ": " + rejected.getMessage());
-            } catch (RuntimeException e) {
-                droppedCounter.incrementAndGet();
-                LOG.log(Level.WARNING, "UI executor failed on " + eventName + ": " + e.getMessage());
+        void onControllerShutdown() {
+            synchronized (stateLock) {
+                bypassBackpressure = true;
+                stateLock.notifyAll();
+            }
+        }
+
+        long getDispatchCount() {
+            return dispatchCount.get();
+        }
+
+        int getPeakBufferedCompleted() {
+            synchronized (stateLock) {
+                return peakBufferedCompleted;
             }
         }
 
         @Override
         public void onBatchStarted(List<ThreatItem> items) {
-            dispatch("onBatchStarted", () -> target.onBatchStarted(items));
+            boolean needSchedule;
+            synchronized (stateLock) {
+                uiExecutorBroken = false;
+                sealOpenBucketsLocked();
+                events.addLast(new BatchStartedEvent(items));
+                needSchedule = markFlushNeededLocked();
+            }
+            if (needSchedule) {
+                scheduleFlush();
+            }
         }
 
         @Override
         public void onItemStarted(ThreatItem item) {
-            dispatch("onItemStarted", () -> target.onItemStarted(item));
+            boolean needSchedule;
+            synchronized (stateLock) {
+                if (uiExecutorBroken) {
+                    droppedCounter.incrementAndGet();
+                    return;
+                }
+                ItemEpoch epoch = getOrCreateOpenEpochLocked();
+                if (epoch.started.size() >= maxPendingStarted) {
+                    // Bounded transient "Analyzing" hint; final ScanResults are never dropped here.
+                    epoch.started.pollFirst();
+                }
+                epoch.started.addLast(item);
+                needSchedule = markFlushNeededLocked();
+            }
+            if (needSchedule) {
+                scheduleFlush();
+            }
         }
 
         @Override
         public void onItemCompleted(ScanResult result) {
-            dispatch("onItemCompleted", () -> target.onItemCompleted(result));
+            boolean interrupted = false;
+            boolean needSchedule;
+            while (true) {
+                boolean triggerFlushNow = false;
+                synchronized (stateLock) {
+                    if (uiExecutorBroken) {
+                        droppedCounter.incrementAndGet();
+                        if (interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return;
+                    }
+                    if (bufferedCompleted < maxBufferedResults
+                            || bypassBackpressure
+                            || interrupted
+                            || Thread.currentThread() == activeDrainThread) {
+                        ItemEpoch epoch = getOrCreateOpenEpochLocked();
+                        epoch.completed.addLast(result);
+                        bufferedCompleted++;
+                        if (bufferedCompleted > peakBufferedCompleted) {
+                            peakBufferedCompleted = bufferedCompleted;
+                        }
+                        needSchedule = markFlushNeededLocked();
+                        break;
+                    }
+                    if (!flushScheduled) {
+                        flushScheduled = true;
+                        triggerFlushNow = true;
+                    } else {
+                        try {
+                            stateLock.wait(BACKPRESSURE_WAIT_MS);
+                        } catch (InterruptedException e) {
+                            interrupted = true;
+                        }
+                    }
+                }
+                if (triggerFlushNow) {
+                    scheduleFlush();
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            if (needSchedule) {
+                scheduleFlush();
+            }
         }
 
         @Override
         public void onProgress(int done, int total) {
-            dispatch("onProgress", () -> target.onProgress(done, total));
+            boolean needSchedule;
+            synchronized (stateLock) {
+                if (uiExecutorBroken) {
+                    droppedCounter.incrementAndGet();
+                    return;
+                }
+                ItemEpoch epoch = getOrCreateOpenEpochLocked();
+                epoch.hasProgress = true;
+                epoch.latestDone = done;
+                epoch.latestTotal = total;
+                needSchedule = markFlushNeededLocked();
+            }
+            if (needSchedule) {
+                scheduleFlush();
+            }
         }
 
         @Override
         public void onBatchFinished() {
-            dispatch("onBatchFinished", target::onBatchFinished);
+            enqueueBatchFinished(null, false);
         }
 
         @Override
         public void onBatchFinished(BatchSummary summary) {
-            dispatch("onBatchFinished(batchId=" + (summary != null ? summary.batchId() : "null") + ")",
-                    () -> target.onBatchFinished(summary));
+            enqueueBatchFinished(summary, true);
         }
 
         @Override
         public void onWarning(String message) {
-            dispatch("onWarning", () -> target.onWarning(message));
+            boolean needSchedule;
+            synchronized (stateLock) {
+                if (uiExecutorBroken) {
+                    droppedCounter.incrementAndGet();
+                    return;
+                }
+                if (openWarnings == null) {
+                    sealOpenBucketsLocked();
+                    openWarnings = new WarningBucket();
+                    events.addLast(openWarnings);
+                }
+                if (openWarnings.messages.size() < maxPendingWarnings) {
+                    openWarnings.messages.addLast(message);
+                } else {
+                    openWarnings.suppressedCount++;
+                }
+                needSchedule = markFlushNeededLocked();
+            }
+            if (needSchedule) {
+                scheduleFlush();
+            }
         }
 
         @Override
         public void onError(String message) {
-            dispatch("onError(" + message + ")", () -> target.onError(message));
+            boolean needSchedule;
+            synchronized (stateLock) {
+                uiExecutorBroken = false;
+                sealOpenBucketsLocked();
+                events.addLast(new ErrorEvent(message));
+                needSchedule = markFlushNeededLocked();
+            }
+            if (needSchedule) {
+                scheduleFlush();
+            }
+        }
+
+        private void enqueueBatchFinished(BatchSummary summary, boolean hasSummary) {
+            boolean needSchedule;
+            synchronized (stateLock) {
+                if (uiExecutorBroken) {
+                    droppedCounter.incrementAndGet();
+                    return;
+                }
+                sealOpenBucketsLocked();
+                events.addLast(new BatchFinishedEvent(summary, hasSummary));
+                needSchedule = markFlushNeededLocked();
+            }
+            if (needSchedule) {
+                scheduleFlush();
+            }
+        }
+
+        private ItemEpoch getOrCreateOpenEpochLocked() {
+            if (openEpoch == null) {
+                openWarnings = null;
+                openEpoch = new ItemEpoch();
+                events.addLast(openEpoch);
+            }
+            return openEpoch;
+        }
+
+        private void sealOpenBucketsLocked() {
+            openEpoch = null;
+            openWarnings = null;
+        }
+
+        private boolean markFlushNeededLocked() {
+            if (!flushScheduled) {
+                flushScheduled = true;
+                return true;
+            }
+            return false;
+        }
+
+        private void scheduleFlush() {
+            dispatchCount.incrementAndGet();
+            try {
+                ui.execute(this::drainSlice);
+            } catch (RejectedExecutionException rejected) {
+                onDispatchRejected("RejectedExecutionException: " + rejected.getMessage());
+            } catch (RuntimeException e) {
+                onDispatchRejected(e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+        }
+
+        private void onDispatchRejected(String reason) {
+            int dropped;
+            synchronized (stateLock) {
+                uiExecutorBroken = true;
+                flushScheduled = false;
+                dropped = clearPendingEventsLocked();
+                stateLock.notifyAll();
+            }
+            droppedCounter.addAndGet(Math.max(1, dropped));
+            LOG.log(Level.WARNING, "UI executor rejected/failed coalesced flush: " + reason);
+        }
+
+        private int clearPendingEventsLocked() {
+            int count = 0;
+            for (UiEvent event : events) {
+                if (event instanceof ItemEpoch epoch) {
+                    count += epoch.started.size() + epoch.completed.size() + (epoch.hasProgress ? 1 : 0);
+                } else if (event instanceof WarningBucket bucket) {
+                    count += bucket.messages.size() + (bucket.suppressedCount > 0 ? 1 : 0);
+                } else {
+                    count++;
+                }
+            }
+            events.clear();
+            openEpoch = null;
+            openWarnings = null;
+            bufferedCompleted = 0;
+            return count;
+        }
+
+        private void drainSlice() {
+            if (Boolean.TRUE.equals(inDrain.get())) {
+                // Synchronous uiExecutor (e.g. Runnable::run) re-entered on the same stack:
+                // signal outer loop to continue iteratively without unbounded recursion.
+                reenteredDrain.set(Boolean.TRUE);
+                return;
+            }
+            inDrain.set(Boolean.TRUE);
+            try {
+                while (true) {
+                    reenteredDrain.set(Boolean.FALSE);
+                    boolean hasMore = drainOneSlice();
+                    if (!hasMore) {
+                        break;
+                    }
+                    scheduleFlush();
+                    if (!Boolean.TRUE.equals(reenteredDrain.get())) {
+                        // Asynchronous uiExecutor (e.g. Platform::runLater) queued next slice;
+                        // yield now so JavaFX handles input events and frame rendering.
+                        break;
+                    }
+                }
+            } finally {
+                inDrain.set(Boolean.FALSE);
+                reenteredDrain.set(Boolean.FALSE);
+            }
+        }
+
+        private boolean drainOneSlice() {
+            UiEvent singleBarrier = null;
+            List<String> warningSlice = null;
+            List<ThreatItem> startedSlice = null;
+            List<ScanResult> completedSlice = null;
+            boolean emitProgress = false;
+            int progressDone = 0;
+            int progressTotal = 0;
+
+            synchronized (stateLock) {
+                UiEvent head = events.peekFirst();
+                if (head == null) {
+                    flushScheduled = false;
+                    return false;
+                }
+                if (head instanceof WarningBucket bucket) {
+                    int limit = Math.min(maxItemsPerPulse, bucket.messages.size());
+                    warningSlice = new ArrayList<>(limit + 1);
+                    for (int i = 0; i < limit; i++) {
+                        warningSlice.add(bucket.messages.pollFirst());
+                    }
+                    if (bucket.messages.isEmpty()) {
+                        if (bucket.suppressedCount > 0) {
+                            warningSlice.add(bucket.suppressedCount
+                                    + " additional CSV warning(s) omitted to keep UI responsive.");
+                            bucket.suppressedCount = 0;
+                        }
+                        events.pollFirst();
+                        if (openWarnings == bucket) {
+                            openWarnings = null;
+                        }
+                    }
+                } else if (head instanceof ItemEpoch epoch) {
+                    int completedLimit = Math.min(maxItemsPerPulse, epoch.completed.size());
+                    if (completedLimit > 0) {
+                        completedSlice = new ArrayList<>(completedLimit);
+                        for (int i = 0; i < completedLimit; i++) {
+                            completedSlice.add(epoch.completed.pollFirst());
+                        }
+                        bufferedCompleted -= completedLimit;
+                        stateLock.notifyAll();
+                    }
+
+                    int startedLimit = Math.min(maxItemsPerPulse, epoch.started.size());
+                    if (startedLimit > 0) {
+                        startedSlice = new ArrayList<>(startedLimit);
+                        for (int i = 0; i < startedLimit; i++) {
+                            startedSlice.add(epoch.started.pollFirst());
+                        }
+                    }
+
+                    if (epoch.hasProgress) {
+                        int remainingCompleted = epoch.completed.size();
+                        if (remainingCompleted == 0) {
+                            progressDone = epoch.latestDone;
+                            progressTotal = epoch.latestTotal;
+                            epoch.lastDeliveredDone = Math.max(epoch.lastDeliveredDone, progressDone);
+                            epoch.hasProgress = false;
+                            emitProgress = true;
+                        } else {
+                            int candidateDone = Math.max(0, epoch.latestDone - remainingCompleted);
+                            candidateDone = Math.min(candidateDone, epoch.latestDone);
+                            if (candidateDone > epoch.lastDeliveredDone) {
+                                progressDone = candidateDone;
+                                progressTotal = epoch.latestTotal;
+                                epoch.lastDeliveredDone = candidateDone;
+                                emitProgress = true;
+                            }
+                        }
+                    }
+
+                    if (epoch.started.isEmpty() && epoch.completed.isEmpty() && !epoch.hasProgress) {
+                        events.pollFirst();
+                        if (openEpoch == epoch) {
+                            openEpoch = null;
+                        }
+                    }
+                } else {
+                    singleBarrier = events.pollFirst();
+                }
+            }
+
+            boolean shouldReschedule = false;
+            boolean escapedWithError = true;
+            activeDrainThread = Thread.currentThread();
+            try {
+                if (singleBarrier instanceof BatchStartedEvent started) {
+                    invokeTarget("onBatchStarted", () -> target.onBatchStarted(started.items()));
+                } else if (singleBarrier instanceof ErrorEvent err) {
+                    invokeTarget("onError", () -> target.onError(err.message()));
+                } else if (singleBarrier instanceof BatchFinishedEvent finished) {
+                    if (finished.hasSummary()) {
+                        invokeTarget("onBatchFinished(summary)", () -> target.onBatchFinished(finished.summary()));
+                    } else {
+                        invokeTarget("onBatchFinished", target::onBatchFinished);
+                    }
+                } else if (warningSlice != null) {
+                    for (String msg : warningSlice) {
+                        invokeTarget("onWarning", () -> target.onWarning(msg));
+                    }
+                } else {
+                    Set<Integer> completedIdsInSlice = null;
+                    if (startedSlice != null && completedSlice != null && !completedSlice.isEmpty()) {
+                        completedIdsInSlice = new HashSet<>(completedSlice.size() * 2);
+                        for (ScanResult r : completedSlice) {
+                            if (r != null && r.getItem() != null) {
+                                completedIdsInSlice.add(r.getItem().getId());
+                            }
+                        }
+                    }
+                    if (startedSlice != null) {
+                        for (ThreatItem item : startedSlice) {
+                            if (completedIdsInSlice != null && item != null
+                                    && completedIdsInSlice.contains(item.getId())) {
+                                continue;
+                            }
+                            invokeTarget("onItemStarted", () -> target.onItemStarted(item));
+                        }
+                    }
+                    if (completedSlice != null) {
+                        for (ScanResult result : completedSlice) {
+                            invokeTarget("onItemCompleted", () -> target.onItemCompleted(result));
+                        }
+                    }
+                    if (emitProgress) {
+                        final int done = progressDone;
+                        final int total = progressTotal;
+                        invokeTarget("onProgress", () -> target.onProgress(done, total));
+                    }
+                }
+                escapedWithError = false;
+            } finally {
+                activeDrainThread = null;
+                synchronized (stateLock) {
+                    shouldReschedule = !events.isEmpty() && !uiExecutorBroken;
+                    if (!shouldReschedule) {
+                        flushScheduled = false;
+                    }
+                    if (escapedWithError) {
+                        stateLock.notifyAll();
+                    }
+                }
+                if (escapedWithError && shouldReschedule) {
+                    scheduleFlush();
+                }
+            }
+            return shouldReschedule;
+        }
+
+        private static void invokeTarget(String eventName, Runnable targetAction) {
+            try {
+                targetAction.run();
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "UI callback " + eventName + " failed", e);
+            }
         }
     }
 }

@@ -20,7 +20,7 @@ public class MainApp extends Application {
     public void start(Stage stage) {
         mainView = new MainView();
 
-        Scene scene = new Scene(mainView, 1280, 820);
+        Scene scene = new Scene(mainView, 1340, 860);
 
         URL css = getClass().getResource("/styles.css");
         if (css != null) {
@@ -33,8 +33,8 @@ public class MainApp extends Application {
         }
 
         stage.setTitle("SIFT - Smart Threat Analyzer");
-        stage.setMinWidth(960);
-        stage.setMinHeight(680);
+        stage.setMinWidth(1024);
+        stage.setMinHeight(700);
         stage.setScene(scene);
 
         stage.setOnCloseRequest(event -> {
