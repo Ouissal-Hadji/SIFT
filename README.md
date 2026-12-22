@@ -1,5 +1,7 @@
 # SIFT — Smart Threat Analyzer
 
+![SIFT Analyze screen](sift-app.png)
+
 A JavaFX desktop application for analyzing suspicious URLs and text messages using rule-based detection, optional AI explanations, and concurrent batch processing.
 
 ## Team Contributions — Sprint 2
