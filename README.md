@@ -4,6 +4,55 @@
 
 A JavaFX desktop application for analyzing suspicious URLs and text messages using rule-based detection, optional AI explanations, and concurrent batch processing.
 
+## Screenshots
+
+Captured from a real local run of the desktop app (`mvn javafx:run`) at 1600x950, driven through the actual UI.
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/home.png" alt="SIFT Home screen" width="100%">
+      <sub><b>Home.</b> The landing screen: three scan modes, the risk scale, and this session's recent scans.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/analyze-url.png" alt="Analyze screen, URL tab, after a high-risk scan" width="100%">
+      <sub><b>Analyze, URL tab.</b> A phishing-style URL comes back High Risk, score 7, with four matched rule indicators.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/analyze-message.png" alt="Analyze screen, Message tab, after a suspicious message scan" width="100%">
+      <sub><b>Analyze, Message tab.</b> A suspicious SMS flagged for urgency language, a credential request and a link.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/analyze-csv.png" alt="Analyze screen, CSV File tab, after a batch scan" width="100%">
+      <sub><b>Analyze, CSV File tab.</b> An 8-row batch finishes in milliseconds, split into low, medium and high risk.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/live-results.png" alt="Live Results table with scanned items" width="100%">
+      <sub><b>Live Results.</b> Every item with its risk level, outcome and the rule findings behind it.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/history.png" alt="Scan History screen with past scans" width="100%">
+      <sub><b>History.</b> Past batches and single scans with per-batch summaries.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/settings.png" alt="Settings screen" width="100%">
+      <sub><b>Settings.</b> Theme switch, optional Groq AI key, and the read-only concurrency settings.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/about.png" alt="About screen" width="100%">
+      <sub><b>About.</b> How SIFT evaluates input, plus the technology stack.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="docs/screenshots/analyze-light.png" alt="Analyze screen in Light Mode" width="100%">
+      <sub><b>Light Mode.</b> The same Analyze screen after the theme toggle.</sub>
+    </td>
+  </tr>
+</table>
+
 ## Team Contributions — Sprint 2
 
 | Member | Role | Contributions |
